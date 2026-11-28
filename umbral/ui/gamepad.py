@@ -235,10 +235,13 @@ class GamepadWatcher(QObject):
     confirm = Signal()
     back = Signal()
     flip_requested = Signal()
+    zoom_requested = Signal()
     favorite_requested = Signal()
     prev_system = Signal()
     next_system = Signal()
     fullscreen_requested = Signal()
+    right_stick_moved = Signal(float, float)
+    trigger_scroll = Signal(float)
     connected_changed = Signal(bool)
     device_changed = Signal(bool, str)
 
@@ -273,7 +276,13 @@ class GamepadWatcher(QObject):
     def device_name(self) -> str:
         return self._device_name
 
-    def _read_xinput(self) -> Optional[tuple[int, int, int, str]]:
+    def device_family(self) -> str:
+        low = (self._device_name or "").lower()
+        if any(tok in low for tok in ("ps3", "ps4", "ps5", "playstation", "dualshock", "dualsense")):
+            return "ps"
+        return "xbox"
+
+    def _read_xinput(self) -> Optional[tuple[int, int, int, float, float, float, str]]:
         if self._get_state is None:
             return None
         state = _XINPUT_STATE()
@@ -281,10 +290,13 @@ class GamepadWatcher(QObject):
             if self._get_state(user_index, ctypes.byref(state)) == 0:
                 g = state.Gamepad
                 name = self._raw_name or "Mando de Xbox"
-                return int(g.wButtons), int(g.sThumbLX), int(g.sThumbLY), name
+                rx = g.sThumbRX / 32767.0 if abs(g.sThumbRX) > STICK_DEADZONE else 0.0
+                ry = g.sThumbRY / 32767.0 if abs(g.sThumbRY) > STICK_DEADZONE else 0.0
+                trig = (1.0 if g.bRightTrigger > 110 else 0.0) - (1.0 if g.bLeftTrigger > 110 else 0.0)
+                return int(g.wButtons), int(g.sThumbLX), int(g.sThumbLY), rx, ry, trig, name
         return None
 
-    def _read_winmm(self) -> Optional[tuple[int, int, int, str]]:
+    def _read_winmm(self) -> Optional[tuple[int, int, int, float, float, float, str]]:
         if self._joy_pos is None:
             return None
         info = _JOYINFOEX()
@@ -299,22 +311,22 @@ class GamepadWatcher(QObject):
                 if self._joy_caps(joy_id, ctypes.byref(caps), ctypes.sizeof(_JOYCAPSW)) == 0:
                     name = identify_controller(int(caps.wMid), int(caps.wPid), caps.szPname)
             raw_btn = int(info.dwButtons)
-            # Map DirectInput / PlayStation / generic buttons -> XInput masks
-            # PS4/PS5 HID: 1=Square(X), 2=Cross(A), 3=Circle(B), 4=Triangle(Y), 5=L1, 6=R1, 10=Options(Start)
+            # Map DirectInput / PlayStation / generic buttons -> canonical masks
+            # PS4/PS5 HID: 0=Square(Zoom), 1=Cross(Confirm), 2=Circle(Back), 3=Triangle(Flip), 4=L1, 5=R1, 9=Options
             mapped = 0
-            if raw_btn & (1 << 1) or raw_btn & (1 << 0):  # Cross / A
-                mapped |= XINPUT_A if (raw_btn & (1 << 1)) else 0
-            if raw_btn & (1 << 2):  # Circle / B
+            if raw_btn & (1 << 1):
+                mapped |= XINPUT_A
+            if raw_btn & (1 << 2):
                 mapped |= XINPUT_B
-            if raw_btn & (1 << 0):  # Square / X (or Xbox A fallback handled below)
-                mapped |= XINPUT_X
-            if raw_btn & (1 << 3):  # Triangle / Y
+            if raw_btn & (1 << 3):
                 mapped |= XINPUT_Y
+            if raw_btn & (1 << 0):
+                mapped |= XINPUT_X
             if raw_btn & (1 << 4):
                 mapped |= XINPUT_LEFT_SHOULDER
             if raw_btn & (1 << 5):
                 mapped |= XINPUT_RIGHT_SHOULDER
-            if raw_btn & (1 << 9) or raw_btn & (1 << 7):
+            if raw_btn & (1 << 9):
                 mapped |= XINPUT_START
 
             pov = int(info.dwPOV)
@@ -330,7 +342,12 @@ class GamepadWatcher(QObject):
 
             lx = int(info.dwXpos) - 32768
             ly = -(int(info.dwYpos) - 32768)
-            return mapped, lx, ly, name
+            rx_raw = (int(info.dwZpos) - 32768) / 32768.0
+            ry_raw = -(int(info.dwRpos) - 32768) / 32768.0
+            rx = rx_raw if abs(rx_raw) > 0.28 else 0.0
+            ry = ry_raw if abs(ry_raw) > 0.28 else 0.0
+            trig = (1.0 if (raw_btn & (1 << 7)) else 0.0) - (1.0 if (raw_btn & (1 << 6)) else 0.0)
+            return mapped, lx, ly, rx, ry, trig, name
         return None
 
     def _poll(self) -> None:
@@ -344,7 +361,7 @@ class GamepadWatcher(QObject):
             reading = self._read_winmm()
 
         now_connected = (reading is not None) or (self._raw_name is not None)
-        det_name = (reading[3] if reading is not None else self._raw_name) or ""
+        det_name = (reading[6] if reading is not None else self._raw_name) or ""
         if now_connected != self._connected or (now_connected and det_name and det_name != self._device_name):
             was_connected = self._connected
             self._connected = now_connected
@@ -365,7 +382,7 @@ class GamepadWatcher(QObject):
             self._repeat_dir = ""
             return
 
-        buttons, lx, ly, _name = reading
+        buttons, lx, ly, rx, ry, trig, _name = reading
         pressed = buttons & ~self._prev_buttons
         self._prev_buttons = buttons
 
@@ -373,16 +390,20 @@ class GamepadWatcher(QObject):
             self.confirm.emit()
         if pressed & XINPUT_B:
             self.back.emit()
-        if pressed & XINPUT_X:
-            self.flip_requested.emit()
         if pressed & XINPUT_Y:
-            self.favorite_requested.emit()
+            self.flip_requested.emit()
+        if pressed & XINPUT_X:
+            self.zoom_requested.emit()
         if pressed & XINPUT_LEFT_SHOULDER:
             self.prev_system.emit()
         if pressed & XINPUT_RIGHT_SHOULDER:
             self.next_system.emit()
         if pressed & XINPUT_START:
             self.fullscreen_requested.emit()
+        if rx != 0.0 or ry != 0.0:
+            self.right_stick_moved.emit(rx, ry)
+        if trig != 0.0:
+            self.trigger_scroll.emit(trig)
 
         # D-Pad + Left Stick directional navigation with repeat
         direction = ""

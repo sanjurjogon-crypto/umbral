@@ -1145,6 +1145,12 @@ class ShelfCanvas(QWidget):
         super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 - API de Qt
+        if event.button() == Qt.LeftButton:
+            position = self._hit_test(event.position())
+            if position == self.index and position >= 0:
+                game = self.current_game()
+                if game is not None:
+                    self.activated.emit(game)
         event.accept()
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802 - API de Qt
@@ -1611,6 +1617,24 @@ class ShelfCanvas(QWidget):
 
     def toggle_back_zoom(self) -> None:
         self.set_back_zoom(not self.is_back_zoomed())
+
+    def inspect_by(self, dx_deg: float, dy_deg: float) -> None:
+        if not self.is_back_zoomed():
+            return
+        self._inspect_yaw = (self._inspect_yaw + float(dx_deg)) % 360.0
+        self._inspect_pitch = max(-65.0, min(65.0, self._inspect_pitch + float(dy_deg)))
+        self.update()
+
+    def scroll_synopsis(self, delta_px: float) -> None:
+        if not self.is_flipped() or not self.items:
+            return
+        item = self._current_item()
+        max_scroll = max(self._back_max_scroll, item.back_max_scroll if item else 0.0)
+        if max_scroll <= 0.0:
+            return
+        self._back_scroll = max(0.0, min(max_scroll, self._back_scroll + float(delta_px)))
+        self._back_max_scroll = max_scroll
+        self.update()
 
     def _reset_flip(self) -> None:
         self._flip_anim.stop()
@@ -2192,6 +2216,18 @@ class ShelfCanvas(QWidget):
                 float(out_h),
             )
             painter.save()
+            # Subtle elliptical contact shadow grounding the 3D case on the glass floor
+            shadow_w = target.width() * 0.92
+            shadow_h = max(8.0, target.height() * 0.055)
+            shadow_cy = target.bottom() + gap * 0.65
+            shadow_grad = QRadialGradient(target.center().x(), shadow_cy, shadow_w * 0.55)
+            shadow_grad.setColorAt(0.0, QColor(0, 0, 0, int(115 * strength)))
+            shadow_grad.setColorAt(0.65, QColor(0, 0, 0, int(42 * strength)))
+            shadow_grad.setColorAt(1.0, QColor(0, 0, 0, 0))
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(shadow_grad))
+            painter.drawEllipse(QPointF(target.center().x(), shadow_cy), shadow_w * 0.52, shadow_h)
+
             painter.setOpacity((0.50 if selected else 0.40) * strength)
             painter.drawPixmap(draw_rect, mirrored, QRectF(mirrored.rect()))
             painter.restore()

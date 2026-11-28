@@ -584,6 +584,7 @@ class GameCard(QFrame):
         self.setObjectName("card")
         self.setFixedWidth(188)
         self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
         self.setAttribute(Qt.WA_Hover, True)
         self.setProperty("hovered", False)
 
@@ -684,6 +685,13 @@ class GameCard(QFrame):
 
     def mouseDoubleClickEvent(self, event) -> None:
         super().mouseDoubleClickEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self.play_requested.emit(self.game)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802 - API de Qt
         self._details_timer.stop()
