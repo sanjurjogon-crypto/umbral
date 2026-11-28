@@ -504,13 +504,21 @@ def qss(accent: str | None = None, style_key: str | None = None) -> str:
     }
     QFrame#gamepadBar {
         background: __GLASS_SURFACE__;
-        border: __THIN__px solid __BORDER__;
+        border: __THIN__px solid __BORDER_ACCENT__;
         border-radius: __RADIUS__px;
     }
     QLabel#gamepadHint {
-        color: __MUTED__;
+        color: __ACCENT_2__;
         font-size: 11px;
-        letter-spacing: 0.8px;
+        letter-spacing: 0.7px;
+    }
+    QPushButton:focus, QCheckBox:focus, QSlider:focus {
+        border: 2px solid __ACCENT__;
+        outline: none;
+    }
+    QFrame#card:focus {
+        border: 2px solid __ACCENT__;
+        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 __SURFACE_3__, stop:1 __SURFACE_2__);
     }
     QWidget#shelfHeader {
         background: transparent;

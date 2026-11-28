@@ -271,3 +271,28 @@ def test_gamepad_identifies_ps3_ps4_ps5_xbox_switch() -> None:
     assert "PS5" in identify_controller(0x054C, 0x0CE6)
     assert "Xbox" in identify_controller(0x045E, 0x0B12)
     assert "Switch" in identify_controller(0x057E, 0x2009)
+
+
+def test_gamepad_navigation_zoom_inspect_and_synopsis_scroll() -> None:
+    from umbral.ui.gamepad import GamepadWatcher
+    from umbral.ui.shelf import ShelfCanvas
+
+    _app()
+    gp = GamepadWatcher()
+    gp._device_name = "Mando de PS5 (DualSense)"
+    assert gp.device_family() == "ps"
+    gp._device_name = "Mando de Xbox Series X|S"
+    assert gp.device_family() == "xbox"
+
+    canvas = ShelfCanvas()
+    canvas.resize(1200, 720)
+    canvas.set_games([Game(id="g1", title="Zelda", system="N64", system_key="n64", description="A" * 400)])
+    canvas.toggle_back_zoom()
+    assert canvas.is_back_zoomed() is True
+    canvas.inspect_by(12.0, -8.0)
+    assert canvas._inspect_yaw == 12.0
+    assert canvas._inspect_pitch == -8.0
+    canvas.toggle_flip()
+    assert canvas.is_flipped() is True
+    assert canvas._inspect_yaw == 0.0
+    canvas.deleteLater()
