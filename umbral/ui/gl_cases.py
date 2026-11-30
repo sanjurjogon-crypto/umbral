@@ -50,27 +50,42 @@ _FRAG_SRC = """
 uniform sampler2D uTex;
 uniform float uShininess;
 uniform float uSpecStrength;
+uniform float uFresnelStrength;
+uniform vec3 uLightDir;
+uniform vec3 uRimColor;
 varying vec3 vNormal;
 varying vec2 vTex;
 void main() {
     vec4 tex = texture2D(uTex, vTex);
     vec3 N = normalize(vNormal);
-    vec3 L = normalize(vec3(0.45, 0.72, 0.90));
+    vec3 L = normalize(uLightDir);
     vec3 V = normalize(vec3(0.0, 0.06, 1.0));
     vec3 H = normalize(L + V);
 
     float diff = max(dot(N, L), 0.0);
     float bounce = max(dot(N, normalize(vec3(0.0, -1.0, 0.35))), 0.0) * 0.34;
-    float ambient = 0.66;
+    float ambient = 0.64;
     float ndoth = dot(N, H);
     float spec = (ndoth > 0.0 ? pow(ndoth, uShininess) : 0.0) * uSpecStrength;
     float fbase = max(1.0 - max(dot(N, V), 0.0), 0.0);
-    float fresnel = (fbase > 0.0 ? pow(fbase, 3.0) : 0.0) * 0.14;
+    float fresnel = (fbase > 0.0 ? pow(fbase, 3.0) : 0.0) * uFresnelStrength;
+    float rim = (fbase > 0.0 ? pow(fbase, 2.4) : 0.0) * (0.14 + 0.16 * max(dot(N, L), 0.0));
 
-    vec3 color = tex.rgb * (ambient + 0.42 * diff + bounce) + vec3(1.0, 0.98, 0.95) * (spec + fresnel);
+    vec3 color = tex.rgb * (ambient + 0.44 * diff + bounce)
+        + vec3(1.0, 0.98, 0.95) * (spec + fresnel)
+        + uRimColor * rim;
     gl_FragColor = vec4(clamp(color, 0.0, 1.0), tex.a);
 }
 """
+
+
+def material_params(shell_kind: str) -> tuple[float, float, float]:
+    """Return (shininess, spec_strength, fresnel_strength) for a case material."""
+    if shell_kind == "cardboard":
+        return (16.0, 0.09, 0.05)
+    if shell_kind == "jewel_clear":
+        return (84.0, 0.46, 0.26)
+    return (52.0, 0.34, 0.18)
 
 
 def _mat4_perspective(fov_deg: float, aspect: float, near: float, far: float) -> np.ndarray:
@@ -415,6 +430,8 @@ class Case3DRenderer:
         dpr: float,
         rx: float,
         ry: float,
+        light_dir: tuple[float, float, float] = (0.45, 0.72, 0.90),
+        rim_color: Optional[QColor] = None,
     ) -> Optional[QPixmap]:
         if not self._ensure_gl() or self._ctx is None or self._surf is None or self._prog is None:
             return None
@@ -472,13 +489,23 @@ class Case3DRenderer:
             mvp = proj @ model
             normal_mat = model[:3, :3]
 
+            shininess, spec_strength, fresnel_strength = material_params(profile.shell_kind)
+            lx, ly, lz = light_dir
+            norm_l = math.sqrt(lx * lx + ly * ly + lz * lz) or 1.0
+            rim = rim_color if rim_color is not None else QColor("#C9A45F")
             self._prog.bind()
             self._prog.setUniformValue("uMVP", QMatrix4x4(*mvp.flatten().tolist()))
             self._prog.setUniformValue("uNormalMat", QMatrix3x3(normal_mat.flatten().tolist()))
             self._prog.setUniformValue(self._prog.uniformLocation("uTex"), 0)
-            self._prog.setUniformValue(self._prog.uniformLocation("uShininess"), 44.0)
-            spec_strength = 0.12 if profile.shell_kind == "cardboard" else 0.30
+            self._prog.setUniformValue(self._prog.uniformLocation("uShininess"), shininess)
             self._prog.setUniformValue(self._prog.uniformLocation("uSpecStrength"), spec_strength)
+            self._prog.setUniformValue(self._prog.uniformLocation("uFresnelStrength"), fresnel_strength)
+            self._prog.setUniformValue(
+                "uLightDir", float(lx / norm_l), float(ly / norm_l), float(lz / norm_l)
+            )
+            self._prog.setUniformValue(
+                "uRimColor", float(rim.redF()), float(rim.greenF()), float(rim.blueF())
+            )
 
             textures = {
                 "front": front_img,

@@ -296,3 +296,22 @@ def test_gamepad_navigation_zoom_inspect_and_synopsis_scroll() -> None:
     assert canvas.is_flipped() is True
     assert canvas._inspect_yaw == 0.0
     canvas.deleteLater()
+
+
+def test_gl_material_params_and_shelf_spotlight() -> None:
+    from umbral.ui.gl_cases import material_params
+
+    cb = material_params("cardboard")
+    jc = material_params("jewel_clear")
+    pl = material_params("plastic")
+    assert cb[1] < pl[1] < jc[1]
+    assert cb[0] < pl[0] < jc[0]
+
+    _app()
+    canvas = ShelfCanvas()
+    canvas.resize(1200, 720)
+    canvas.set_games([Game(id="g1", title="Zelda", system="N64", system_key="n64")])
+    assert len(canvas._particles) == 24
+    pix = canvas.grab()
+    assert not pix.isNull()
+    canvas.deleteLater()

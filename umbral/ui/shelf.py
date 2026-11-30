@@ -662,6 +662,28 @@ class ShelfCanvas(QWidget):
         self._right_dragging = False
         self._suppress_context_menu = False
 
+        import random as _rnd
+
+        rng_p = _rnd.Random(2027)
+        self._particles: list[list[float]] = [
+            [
+                rng_p.random(),
+                rng_p.random(),
+                rng_p.uniform(-0.0005, 0.0005),
+                -rng_p.uniform(0.0007, 0.0020),
+                rng_p.uniform(1.1, 2.6),
+                rng_p.uniform(0.18, 0.55),
+                rng_p.uniform(0.0, math.tau),
+            ]
+            for _ in range(24)
+        ]
+        self._particle_phase = 0.0
+        self._particle_timer = QTimer(self)
+        self._particle_timer.setInterval(33)
+        self._particle_timer.timeout.connect(self._step_particles)
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+            self._particle_timer.start()
+
         self._anim = QPropertyAnimation(self, b"position", self)
         self._anim.setDuration(380)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
@@ -777,6 +799,92 @@ class ShelfCanvas(QWidget):
         self.update()
 
     backdrop_mix = Property(float, get_backdrop_mix, set_backdrop_mix)
+
+    def _step_particles(self) -> None:
+        if is_reduced_motion() or not self.isVisible() or not self._halo_enabled:
+            return
+        win = self.window()
+        if win is not None and hasattr(win, "isActiveWindow") and not win.isActiveWindow():
+            return
+        self._particle_phase += 0.04
+        for p in self._particles:
+            p[0] = (p[0] + p[2]) % 1.0
+            p[1] = p[1] + p[3]
+            if p[1] < 0.04:
+                p[1] = 0.96
+        self.update()
+
+    def _paint_spotlight(
+        self,
+        painter: QPainter,
+        current_item: Optional[ShelfItem],
+        center_x: float,
+        center_y: float,
+        cover_w: float,
+        cover_h: float,
+        horizon_y: float,
+    ) -> None:
+        if not self._halo_enabled:
+            return
+        dom = self._blended_dominant(current_item)
+        accent = QColor(active_style().accent)
+        tint = _mix(dom, accent, 0.35)
+        sway_x = center_x + self._tilt_x * 20.0
+        cone_top_w = max(44.0, cover_w * 0.42)
+        cone_bot_w = max(180.0, cover_w * 2.15)
+        cone_path = QPainterPath()
+        cone_path.moveTo(sway_x - cone_top_w * 0.5, 0.0)
+        cone_path.lineTo(sway_x + cone_top_w * 0.5, 0.0)
+        cone_path.lineTo(sway_x + cone_bot_w * 0.5, horizon_y + cover_h * 0.14)
+        cone_path.lineTo(sway_x - cone_bot_w * 0.5, horizon_y + cover_h * 0.14)
+        cone_path.closeSubpath()
+
+        beam = QLinearGradient(sway_x, 0.0, sway_x, horizon_y + cover_h * 0.14)
+        beam.setColorAt(0.0, QColor(tint.red(), tint.green(), tint.blue(), 34))
+        beam.setColorAt(0.45, QColor(tint.red(), tint.green(), tint.blue(), 18))
+        beam.setColorAt(1.0, QColor(tint.red(), tint.green(), tint.blue(), 0))
+        painter.save()
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(beam))
+        painter.drawPath(cone_path)
+
+        pool = QRadialGradient(sway_x, horizon_y + 12.0, cone_bot_w * 0.48)
+        pool.setColorAt(0.0, QColor(tint.red(), tint.green(), tint.blue(), 38))
+        pool.setColorAt(0.6, QColor(tint.red(), tint.green(), tint.blue(), 12))
+        pool.setColorAt(1.0, QColor(0, 0, 0, 0))
+        painter.setBrush(QBrush(pool))
+        painter.drawEllipse(QPointF(sway_x, horizon_y + 12.0), cone_bot_w * 0.48, max(24.0, cover_h * 0.13))
+        painter.restore()
+
+    def _paint_particles(
+        self,
+        painter: QPainter,
+        current_item: Optional[ShelfItem],
+        center_x: float,
+        cover_w: float,
+        horizon_y: float,
+    ) -> None:
+        if not self._halo_enabled or is_reduced_motion():
+            return
+        dom = self._blended_dominant(current_item)
+        accent = QColor(active_style().accent_2)
+        tint = _mix(dom, accent, 0.45)
+        w = float(self.width())
+        h = max(1.0, horizon_y + 18.0)
+        painter.save()
+        painter.setPen(Qt.NoPen)
+        for px, py, _vx, _vy, rad, base_a, phase in self._particles:
+            x = px * w
+            y = py * h
+            dist_c = abs(x - center_x) / max(180.0, cover_w * 2.2)
+            spot_boost = max(0.25, 1.0 - min(1.0, dist_c * 0.75))
+            twinkle = 0.6 + 0.4 * math.sin(self._particle_phase + phase)
+            alpha = int(255 * base_a * spot_boost * twinkle)
+            if alpha < 8:
+                continue
+            painter.setBrush(QColor(tint.red(), tint.green(), tint.blue(), alpha))
+            painter.drawEllipse(QPointF(x, y), rad, rad)
+        painter.restore()
 
     def _step_tilt(self) -> None:
         dx = self._tilt_target_x - self._tilt_x
@@ -1352,6 +1460,8 @@ class ShelfCanvas(QWidget):
         order.sort(key=lambda entry: -abs(entry[1]))
 
         horizon_y = _shelf_horizon_y(center_y, cover_h)
+        self._paint_spotlight(painter, current_item, center_x, center_y, cover_w, cover_h, horizon_y)
+        self._paint_particles(painter, current_item, center_x, cover_w, horizon_y)
         painter.save()
         painter.setClipRect(QRectF(0.0, horizon_y, float(self.width()), max(0.0, float(self.height()) - horizon_y)))
         for position, _, geometry in order:
@@ -2115,6 +2225,12 @@ class ShelfCanvas(QWidget):
         out_h = max(64, int(round(target.height() * 1.32)))
         ry = -(turn * 34.0) + (flip * 180.0) + hover_x * 18.0 + inspect_yaw
         rx = -hover_y * 14.0 + inspect_pitch
+        light_dir = (
+            round(0.45 + hover_x * 0.55, 2),
+            round(0.72 - hover_y * 0.40, 2),
+            0.90,
+        )
+        rim_col = item.dominant if self._halo_enabled else QColor(active_style().accent)
         scroll_k = int(round(self._back_scroll)) if selected else 0
         gl_key = (
             base_w,
@@ -2123,6 +2239,8 @@ class ShelfCanvas(QWidget):
             out_h,
             round(rx, 1),
             round(ry, 1),
+            light_dir,
+            rim_col.name(),
             round(dpr, 2),
             item.game.title,
             item.game.favorite,
@@ -2158,6 +2276,8 @@ class ShelfCanvas(QWidget):
                 dpr,
                 rx,
                 ry,
+                light_dir=light_dir,
+                rim_color=rim_col,
             )
             if gl_pix is not None and not gl_pix.isNull():
                 item.gl_cache = gl_pix
