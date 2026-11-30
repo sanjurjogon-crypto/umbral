@@ -412,6 +412,7 @@ class LibraryPage(QWidget):
         self.canvas.selection_changed.connect(self._on_selection)
         self.canvas.flipped_changed.connect(self._on_flipped_changed)
         self.canvas.back_zoom_changed.connect(self._on_back_zoom_changed)
+        self.canvas.case_open_changed.connect(self._on_case_open_changed)
 
         self.grid_scroll = QScrollArea(self)
         self.grid_scroll.setWidgetResizable(True)
@@ -471,6 +472,14 @@ class LibraryPage(QWidget):
         self.flip_button.refresh_icon()
         self.flip_button.clicked.connect(self.canvas.toggle_flip)
         self.info_actions.addWidget(self.flip_button)
+        self.open_case_button = UmbralButton("Abrir caja", icon_name="book", icon_size=14)
+        self.open_case_button.setObjectName("ghost")
+        self.open_case_button.setCursor(Qt.PointingHandCursor)
+        self.open_case_button.setToolTip("Abrir caja para ver el disco o cartucho interior (tecla O)")
+        self.open_case_button.refresh_icon()
+        self.open_case_button.clicked.connect(self.canvas.toggle_case_open)
+        self.open_case_button.hide()
+        self.info_actions.addWidget(self.open_case_button)
         self.fav_button = UmbralButton("☆ Favorito")
         self.fav_button.setObjectName("ghost")
         self.fav_button.setCursor(Qt.PointingHandCursor)
@@ -1117,11 +1126,17 @@ class LibraryPage(QWidget):
             self.flip_button.setText("Ver frontal" if flipped else "Girar caja")
 
     def _on_back_zoom_changed(self, zoomed: bool) -> None:
+        if hasattr(self, "open_case_button"):
+            self.open_case_button.setVisible(bool(zoomed) and self._view_mode == "shelf" and bool(self.canvas.items))
         if hasattr(self, "quick_jump_bar"):
             items = self.canvas.items
             self.quick_jump_bar.setVisible(
                 self._view_mode == "shelf" and len(items) >= 2 and not zoomed
             )
+
+    def _on_case_open_changed(self, opened: bool) -> None:
+        if hasattr(self, "open_case_button"):
+            self.open_case_button.setText("Cerrar caja" if opened else "Abrir caja")
 
     @staticmethod
     def _game_initial(title: str) -> str:
