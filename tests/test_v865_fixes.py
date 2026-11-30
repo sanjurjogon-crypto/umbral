@@ -315,3 +315,56 @@ def test_gl_material_params_and_shelf_spotlight() -> None:
     pix = canvas.grab()
     assert not pix.isNull()
     canvas.deleteLater()
+
+
+def test_open_case_3d_media_and_shelf_toggle() -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage, QKeyEvent
+    from umbral.ui.cases import CASE_PROFILES
+    from umbral.ui.gl_cases import (
+        _build_disc_mesh,
+        _build_flat_quad,
+        _build_simple_box,
+        _procedural_cartridge_image,
+        _procedural_disc_image,
+        _procedural_interior_art,
+        _procedural_tray_image,
+        media_kind_for_profile,
+    )
+    from umbral.ui.sfx import _build_sound
+    from umbral.ui.shelf import ShelfCanvas
+
+    assert media_kind_for_profile("ps2") == "disc"
+    assert media_kind_for_profile("psp") == "umd"
+    assert media_kind_for_profile("switch") == "cartridge"
+    assert media_kind_for_profile("n64") == "cartridge"
+
+    img = QImage(64, 64, QImage.Format_RGBA8888)
+    img.fill(0xFF336699)
+    ps2_prof = CASE_PROFILES["ps2"]
+    n64_prof = CASE_PROFILES["n64"]
+    assert not _procedural_disc_image(img, ps2_prof, "Shadow of the Colossus").isNull()
+    assert not _procedural_cartridge_image(img, n64_prof, "Ocarina of Time").isNull()
+    assert not _procedural_interior_art(img, img, ps2_prof, "Shadow of the Colossus").isNull()
+    assert not _procedural_tray_image(ps2_prof).isNull()
+
+    assert _build_disc_mesh(0.35, 0.06, 0.01).shape[1] == 8
+    assert _build_simple_box(0.4, 0.5, 0.02).shape == (36, 8)
+    assert _build_flat_quad(0.5, 0.8, 0.0, facing=-1.0).shape == (6, 8)
+    assert len(_build_sound("open_case")) > 44
+    assert len(_build_sound("open_cardboard")) > 44
+
+    _app()
+    canvas = ShelfCanvas()
+    canvas.resize(1200, 720)
+    canvas.set_games([
+        Game(id="g1", title="Shadow of the Colossus", system="PS2", system_key="ps2"),
+        Game(id="g2", title="Ocarina of Time", system="N64", system_key="n64"),
+    ])
+    assert canvas.is_case_open() is False
+    canvas.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_O, Qt.NoModifier))
+    assert canvas.is_case_open() is True
+    assert canvas.is_back_zoomed() is True
+    canvas.set_back_zoom(False)
+    assert canvas.is_case_open() is False
+    canvas.deleteLater()

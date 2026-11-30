@@ -59,6 +59,24 @@ def _build_sound(kind: str) -> bytes:
             freq = 260.0 + 240.0 * (i / max(1, n))
             samples.append(0.12 * env * math.sin(2.0 * math.pi * freq * t))
         return _render_wav(samples, sr)
+    if kind == "open_case":
+        n = int(sr * 0.11)
+        samples = []
+        for i in range(n):
+            t = i / sr
+            click = math.exp(-t * 140.0) * math.sin(2.0 * math.pi * 1120.0 * t)
+            whoosh = math.sin(math.pi * (i / max(1, n))) ** 1.4 * math.sin(2.0 * math.pi * (220.0 + 180.0 * (i / max(1, n))) * t)
+            samples.append(0.10 * click + 0.08 * whoosh)
+        return _render_wav(samples, sr)
+    if kind == "open_cardboard":
+        n = int(sr * 0.12)
+        samples = []
+        for i in range(n):
+            t = i / sr
+            env = math.sin(math.pi * (i / max(1, n))) ** 1.2
+            rustle = math.sin(2.0 * math.pi * (160.0 + 90.0 * math.sin(t * 95.0)) * t)
+            samples.append(0.11 * env * rustle)
+        return _render_wav(samples, sr)
     if kind == "launch":
         n = int(sr * 0.19)
         samples = []
