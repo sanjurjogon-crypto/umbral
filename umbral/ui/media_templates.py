@@ -1,0 +1,315 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QImage,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPolygonF,
+    QRadialGradient,
+)
+
+from .cases import CaseProfile
+
+_CARTRIDGE_PROFILES = frozenset({
+    "switch2",
+    "switch",
+    "3ds",
+    "nds",
+    "psvita",
+    "n64",
+    "snes",
+    "nes",
+    "gba",
+    "gbc",
+    "gb",
+    "genesis",
+    "mastersystem",
+    "gamegear",
+    "neogeo",
+    "atari2600",
+    "msx",
+    "pce",
+    "amiga",
+    "c64",
+})
+
+_ASSETS_MEDIA_DIR = Path(__file__).resolve().parents[2] / "assets" / "media_templates"
+
+
+def media_kind_for_profile(profile_key: str) -> str:
+    """Return physical media type ('disc', 'umd', or 'cartridge') for a case profile."""
+    key = (profile_key or "").strip().lower()
+    if key == "psp":
+        return "umd"
+    if key in _CARTRIDGE_PROFILES:
+        return "cartridge"
+    return "disc"
+
+
+def _load_custom_media_template(profile_key: str) -> Optional[QImage]:
+    path = _ASSETS_MEDIA_DIR / f"{(profile_key or '').strip().lower()}.png"
+    if not path.is_file():
+        return None
+    img = QImage(str(path))
+    if img.isNull():
+        return None
+    return img.convertToFormat(QImage.Format_RGBA8888)
+
+
+def _draw_cover_fit(p: QPainter, rect: QRectF, cover_img: QImage) -> None:
+    if cover_img.isNull():
+        return
+    cw, ch = max(1, cover_img.width()), max(1, cover_img.height())
+    scale = max(rect.width() / cw, rect.height() / ch)
+    dw, dh = cw * scale, ch * scale
+    dx = rect.center().x() - dw * 0.5
+    dy = rect.center().y() - dh * 0.5
+    p.drawImage(QRectF(dx, dy, dw, dh), cover_img)
+
+
+# Per-console disc styling: (accent_hex, band_bg_hex, brand_text, is_black_bottom, is_mini)
+_DISC_SPECS: dict[str, tuple[str, str, str, bool, bool]] = {
+    "ps1": ("#94a3b8", "#0b0d12", "PlayStation", True, False),
+    "ps2": ("#2563eb", "#0f172a", "PlayStation 2", False, False),
+    "ps3": ("#60a5fa", "#111827", "PS3  Blu-ray", False, False),
+    "psp": ("#e2e8f0", "#1e293b", "PSP  UMD", False, True),
+    "gamecube": ("#7c3aed", "#1e1b4b", "GAMECUBE", False, True),
+    "wii": ("#e2e8f0", "#f8fafc", "Wii", False, False),
+    "wiiu": ("#009ac7", "#0c4a6e", "Wii U", False, False),
+    "xbox": ("#22c55e", "#052e16", "XBOX", False, False),
+    "xbox360": ("#4ade80", "#14532d", "XBOX 360", False, False),
+    "dreamcast": ("#f97316", "#f8fafc", "Dreamcast", False, False),
+    "saturn": ("#38bdf8", "#0f172a", "SEGA SATURN", False, False),
+}
+
+
+def build_disc_image(cover_img: QImage, profile: CaseProfile, title: str) -> QImage:
+    """Render an authentic platform-styled optical disc or UMD texture using raw cover art."""
+    key = (profile.key or "").strip().lower()
+    is_umd = key == "psp"
+    accent_hex, band_bg_hex, brand_text, is_black, is_mini = _DISC_SPECS.get(
+        key, (profile.shell_color, "#111827", (key or "DISC").upper(), False, False)
+    )
+    size = 256
+    img = QImage(size, size, QImage.Format_RGBA8888)
+    img.fill(Qt.transparent)
+
+    custom = _load_custom_media_template(key)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+
+    cx = cy = size * 0.5
+    outer_r = size * 0.48
+    hole_r = size * (0.085 if is_umd else (0.105 if is_mini else 0.074))
+    hub_r = size * (0.165 if is_umd else (0.215 if is_mini else 0.155))
+
+    disc_path = QPainterPath()
+    disc_path.addEllipse(QRectF(cx - outer_r, cy - outer_r, outer_r * 2.0, outer_r * 2.0))
+    hole_path = QPainterPath()
+    hole_path.addEllipse(QRectF(cx - hole_r, cy - hole_r, hole_r * 2.0, hole_r * 2.0))
+    ring_path = disc_path.subtracted(hole_path)
+
+    p.save()
+    p.setClipPath(ring_path)
+    p.fillRect(0, 0, size, size, QColor("#090b10" if is_black else "#1e293b"))
+    if not cover_img.isNull():
+        _draw_cover_fit(p, QRectF(0, 0, size, size), cover_img)
+
+    # Metallic optical sheen across label
+    sheen = QLinearGradient(0, 0, size, size)
+    sheen.setColorAt(0.0, QColor(255, 255, 255, 48))
+    sheen.setColorAt(0.45, QColor(255, 255, 255, 0))
+    sheen.setColorAt(0.75, QColor(148, 197, 255, 38))
+    sheen.setColorAt(1.0, QColor(10, 14, 22, 58))
+    p.fillRect(0, 0, size, size, sheen)
+
+    # Top platform brand arc/pill & bottom title strip
+    band_col = QColor(band_bg_hex)
+    band_col.setAlpha(224)
+    p.fillRect(QRectF(0, 0, size, size * 0.19), band_col)
+    p.fillRect(QRectF(0, size * 0.77, size, size * 0.23), band_col)
+
+    is_light_band = band_col.lightness() > 170
+    p.setPen(QColor("#0f172a" if is_light_band else "#f8fafc"))
+    p.setFont(QFont("Segoe UI", 9, QFont.Bold))
+    p.drawText(QRectF(0, size * 0.04, size, size * 0.14), Qt.AlignCenter, brand_text)
+
+    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+    p.drawText(
+        QRectF(size * 0.15, size * 0.78, size * 0.70, size * 0.14),
+        Qt.AlignCenter,
+        (title or "")[:22],
+    )
+    if custom is not None:
+        p.drawImage(QRectF(0, 0, size, size), custom)
+    p.restore()
+
+    # Outer edge & center clear clamping ring
+    p.setPen(QPen(QColor(accent_hex), 3.0))
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(QRectF(cx - outer_r + 1.5, cy - outer_r + 1.5, (outer_r - 1.5) * 2.0, (outer_r - 1.5) * 2.0))
+
+    hub_grad = QRadialGradient(cx, cy, hub_r)
+    hub_grad.setColorAt(0.42, QColor(210, 224, 240, 200))
+    hub_grad.setColorAt(0.76, QColor(248, 250, 252, 145))
+    hub_grad.setColorAt(1.0, QColor(148, 163, 184, 220))
+    p.setPen(QPen(QColor(255, 255, 255, 190), 1.5))
+    p.setBrush(QBrush(hub_grad))
+    p.drawEllipse(QRectF(cx - hub_r, cy - hub_r, hub_r * 2.0, hub_r * 2.0))
+
+    p.setCompositionMode(QPainter.CompositionMode_Clear)
+    p.setBrush(Qt.black)
+    p.setPen(Qt.NoPen)
+    p.drawEllipse(QRectF(cx - hole_r, cy - hole_r, hole_r * 2.0, hole_r * 2.0))
+    p.end()
+    return img.convertToFormat(QImage.Format_RGBA8888)
+
+
+# Per-console cartridge styling: (shell_hex, header_bg_hex, header_text, code_footer, shape_style)
+_CART_SPECS: dict[str, tuple[str, str, str, str, str]] = {
+    "3ds": ("#e5e7eb", "#ffffff", "NINTENDO 3DS", "LNA-CTR-XXXX-EUR", "3ds_tab"),
+    "nds": ("#4b5563", "#ffffff", "NINTENDO DS", "NTR-XXXX-EUR", "nds"),
+    "switch2": ("#e60012", "#e60012", "SWITCH 2", "LB-XXXXX-XXX-0", "switch2"),
+    "switch": ("#1f242d", "#e60012", "NINTENDO SWITCH", "LA-H-XXXXX-EUR", "switch"),
+    "psvita": ("#181c24", "#0055d4", "PS VITA", "PCSB-XXXXX", "vita"),
+    "n64": ("#3f444e", "#1e293b", "NINTENDO 64", "NUS-XXXX-EUR", "n64"),
+    "snes": ("#9ca3af", "#4b5563", "SUPER NINTENDO", "SNSP-XX-EUR", "snes"),
+    "nes": ("#7c828d", "#111827", "NINTENDO", "NES-XX-EUR", "nes"),
+    "gba": ("#373a47", "#1e2230", "GAME BOY ADVANCE", "AGB-XXXX-EUR", "gba"),
+    "gbc": ("#6366f1", "#1e1b4b", "GAME BOY COLOR", "DMG-XXXX", "gb"),
+    "gb": ("#9ca3af", "#4b5563", "GAME BOY", "DMG-XXXX", "gb"),
+    "genesis": ("#181a20", "#111827", "MEGA DRIVE", "MK-XXXX-50", "n64"),
+    "mastersystem": ("#1f2937", "#b91c1c", "MASTER SYSTEM", "MK-XXXX", "snes"),
+    "gamegear": ("#1e1b2e", "#312e81", "GAME GEAR", "T-XXXX", "gba"),
+    "neogeo": ("#1c1917", "#b45309", "NEO GEO", "NGH-XXX", "nes"),
+    "atari2600": ("#27272a", "#dc2626", "ATARI 2600", "CX26XX", "snes"),
+    "msx": ("#1e293b", "#0f172a", "MSX", "MSX-ROM", "snes"),
+    "pce": ("#f8fafc", "#e11d48", "PC ENGINE", "HuCARD", "vita"),
+    "amiga": ("#2563eb", "#0f172a", "AMIGA 3.5\"", "ADF-DISK", "floppy"),
+    "c64": ("#3f3a34", "#1c1917", "COMMODORE 64", "C64-DISK", "floppy"),
+}
+
+
+def build_cartridge_image(cover_img: QImage, profile: CaseProfile, title: str) -> QImage:
+    """Render an authentic platform-specific cartridge or floppy texture with raw cover art."""
+    key = (profile.key or "").strip().lower()
+    shell_hex, hdr_hex, hdr_text, footer_code, shape = _CART_SPECS.get(
+        key, ("#2a2f3a", "#111827", (key or "CART").upper(), "UMBRAL-ROM", "switch")
+    )
+    w, h = 256, 320
+    img = QImage(w, h, QImage.Format_RGBA8888)
+    img.fill(Qt.transparent)
+
+    custom = _load_custom_media_template(key)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+
+    shell = QColor(shell_hex)
+    shell_path = QPainterPath()
+
+    if shape == "3ds_tab":
+        # Authentic Nintendo 3DS cartridge silhouette with top-right protruding tab
+        poly = QPolygonF([
+            QPointF(16, 12), QPointF(240, 12), QPointF(240, 74),
+            QPointF(224, 82), QPointF(224, 294), QPointF(210, 308),
+            QPointF(30, 308), QPointF(16, 294),
+        ])
+        shell_path.addPolygon(poly)
+        shell_path.closeSubpath()
+    elif shape == "gb":
+        # Classic GB/GBC cartridge with top-right power-switch notch
+        poly = QPolygonF([
+            QPointF(16, 16), QPointF(204, 16), QPointF(204, 48),
+            QPointF(240, 48), QPointF(240, 304), QPointF(16, 304),
+        ])
+        shell_path.addPolygon(poly)
+        shell_path.closeSubpath()
+    else:
+        shell_path.addRoundedRect(QRectF(14, 12, w - 28, h - 24), 16, 16)
+
+    p.setPen(QPen(shell.darker(145), 3.0))
+    p.setBrush(shell)
+    p.drawPath(shell_path)
+
+    # Subtle molded top grip notch / shutter depending on hardware shape
+    if shape in {"switch", "switch2"}:
+        p.fillRect(QRectF(w * 0.34, 18, w * 0.32, 10), shell.darker(135))
+        # Bottom downward triangle
+        tri = QPolygonF([
+            QPointF(w * 0.43, h - 36), QPointF(w * 0.57, h - 36), QPointF(w * 0.50, h - 20)
+        ])
+        p.setPen(Qt.NoPen)
+        p.setBrush(shell.darker(135))
+        p.drawPolygon(tri)
+    elif shape == "floppy":
+        # Metallic 3.5" floppy shutter at top
+        p.fillRect(QRectF(64, 14, w - 128, 72), QColor("#cbd5e1"))
+        p.fillRect(QRectF(88, 22, 34, 54), QColor("#334155"))
+    elif shape in {"snes", "gba", "n64"}:
+        for i in range(3):
+            y = 20 + i * 7
+            p.fillRect(QRectF(36, y, w - 72, 3), shell.darker(135))
+
+    # Sticker inset window
+    if shape == "3ds_tab":
+        sticker = QRectF(32, 30, w - 78, h - 54)
+    elif shape == "floppy":
+        sticker = QRectF(36, 104, w - 72, h - 128)
+    else:
+        sticker = QRectF(34, 34, w - 68, h - 76)
+
+    p.setPen(QPen(shell.darker(155), 2.0))
+    p.setBrush(QColor("#ffffff" if shape in {"3ds_tab", "switch2"} else "#111827"))
+    p.drawRoundedRect(sticker, 10, 10)
+
+    clip = QPainterPath()
+    clip.addRoundedRect(sticker.adjusted(1.5, 1.5, -1.5, -1.5), 9, 9)
+    p.save()
+    p.setClipPath(clip)
+
+    hdr_h = max(36.0, sticker.height() * 0.20)
+    ftr_h = max(28.0, sticker.height() * 0.15)
+    art_rect = QRectF(
+        sticker.left(),
+        sticker.top() + hdr_h,
+        sticker.width(),
+        sticker.height() - hdr_h - ftr_h,
+    )
+
+    # Top brand header
+    hdr_col = QColor(hdr_hex)
+    p.fillRect(QRectF(sticker.left(), sticker.top(), sticker.width(), hdr_h), hdr_col)
+    p.setPen(QColor("#0f172a" if hdr_col.lightness() > 175 else "#ffffff"))
+    p.setFont(QFont("Segoe UI", 9, QFont.Bold))
+    p.drawText(QRectF(sticker.left() + 6, sticker.top(), sticker.width() - 12, hdr_h), Qt.AlignCenter, hdr_text)
+
+    # Raw game cover inside center window
+    p.fillRect(art_rect, QColor("#0f172a"))
+    _draw_cover_fit(p, art_rect, cover_img)
+
+    # Bottom serial / code strip
+    ftr_bg = QColor("#0b0d12" if shape in {"switch2", "switch"} else ("#ffffff" if shape == "3ds_tab" else "#111827"))
+    p.fillRect(QRectF(sticker.left(), art_rect.bottom(), sticker.width(), ftr_h), ftr_bg)
+    p.setPen(QColor("#111827" if ftr_bg.lightness() > 175 else "#f8fafc"))
+    p.setFont(QFont("Consolas", 7, QFont.Bold))
+    p.drawText(
+        QRectF(sticker.left() + 6, art_rect.bottom(), sticker.width() - 12, ftr_h),
+        Qt.AlignCenter,
+        footer_code,
+    )
+    if custom is not None:
+        p.drawImage(sticker, custom)
+    p.restore()
+    p.end()
+    return img.convertToFormat(QImage.Format_RGBA8888)

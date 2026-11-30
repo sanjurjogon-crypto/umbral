@@ -2347,6 +2347,7 @@ class ShelfCanvas(QWidget):
                 rim_color=rim_col,
                 open_angle=open_t,
                 game_title=item.game.title,
+                cover_pix=item.pixmap,
             )
             if gl_pix is not None and not gl_pix.isNull():
                 item.gl_cache = gl_pix

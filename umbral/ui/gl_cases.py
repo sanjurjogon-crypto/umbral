@@ -34,6 +34,7 @@ from PySide6.QtOpenGL import (
 )
 
 from .cases import CaseProfile, load_case_overlay, load_spine_texture
+from .media_templates import build_cartridge_image, build_disc_image, media_kind_for_profile
 
 _VERT_SRC = """
 #version 120
@@ -63,6 +64,7 @@ varying vec3 vNormal;
 varying vec2 vTex;
 void main() {
     vec4 tex = texture2D(uTex, vTex);
+    if (tex.a < 0.05) discard;
     vec3 N = normalize(vNormal);
     vec3 L = normalize(uLightDir);
     vec3 V = normalize(vec3(0.0, 0.06, 1.0));
@@ -375,23 +377,6 @@ def _procedural_right_image(cap_img: QImage) -> QImage:
     return img.convertToFormat(QImage.Format_RGBA8888)
 
 
-_CARTRIDGE_PROFILES = frozenset({
-    "switch", "switch2", "3ds", "nds", "vita",
-    "snes", "n64", "nes", "gb", "gbc", "gba",
-    "megadrive", "mastersystem",
-})
-
-
-def media_kind_for_profile(profile_key: str) -> str:
-    """Return physical media type ('disc', 'umd', or 'cartridge') for a case profile."""
-    key = (profile_key or "").strip().lower()
-    if key == "psp":
-        return "umd"
-    if key in _CARTRIDGE_PROFILES:
-        return "cartridge"
-    return "disc"
-
-
 def _solid_rgba_image(color_hex: str, alpha: int = 255) -> QImage:
     img = QImage(32, 32, QImage.Format_RGBA8888)
     col = QColor(color_hex)
@@ -400,162 +385,42 @@ def _solid_rgba_image(color_hex: str, alpha: int = 255) -> QImage:
     return img
 
 
-def _procedural_disc_image(front_img: QImage, profile: CaseProfile, title: str, is_umd: bool = False) -> QImage:
-    size = 256
-    img = QImage(size, size, QImage.Format_RGBA8888)
-    img.fill(Qt.transparent)
-    p = QPainter(img)
-    p.setRenderHint(QPainter.Antialiasing, True)
-    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-
-    cx = cy = size * 0.5
-    outer_r = size * 0.48
-    hole_r = size * (0.075 if not is_umd else 0.085)
-
-    # Outer disc / UMD body clip
-    disc_path = QPainterPath()
-    disc_path.addEllipse(QRectF(cx - outer_r, cy - outer_r, outer_r * 2.0, outer_r * 2.0))
-    hole_path = QPainterPath()
-    hole_path.addEllipse(QRectF(cx - hole_r, cy - hole_r, hole_r * 2.0, hole_r * 2.0))
-    ring_path = disc_path.subtracted(hole_path)
-
-    p.save()
-    p.setClipPath(ring_path)
-    p.fillRect(0, 0, size, size, QColor("#1e2430"))
-    if not front_img.isNull():
-        p.setOpacity(0.88)
-        p.drawImage(QRectF(0, 0, size, size), front_img)
-        p.setOpacity(1.0)
-    # Subtle metallic/iridescent sheen
-    grad = QLinearGradient(0, 0, size, size)
-    grad.setColorAt(0.0, QColor(255, 255, 255, 42))
-    grad.setColorAt(0.45, QColor(255, 255, 255, 0))
-    grad.setColorAt(0.75, QColor(148, 197, 255, 36))
-    grad.setColorAt(1.0, QColor(12, 16, 24, 65))
-    p.fillRect(0, 0, size, size, grad)
-
-    # Bottom platform/title band on disc
-    band_col = QColor(profile.shell_color)
-    band_col.setAlpha(210)
-    p.fillRect(QRectF(0, size * 0.72, size, size * 0.28), band_col)
-    p.setPen(QColor("#f8fafc"))
-    f = QFont("Segoe UI", 9, QFont.Bold)
-    p.setFont(f)
-    label = (title or profile.label or "").strip()[:22]
-    p.drawText(QRectF(size * 0.14, size * 0.73, size * 0.72, size * 0.16), Qt.AlignCenter, label)
-    p.restore()
-
-    # Outer silver rim & holographic center clamping ring
-    p.setPen(QPen(QColor(226, 232, 240, 200), 3.0))
-    p.setBrush(Qt.NoBrush)
-    p.drawEllipse(QRectF(cx - outer_r + 1.5, cy - outer_r + 1.5, (outer_r - 1.5) * 2.0, (outer_r - 1.5) * 2.0))
-
-    hub_r = size * 0.155
-    hub_grad = QRadialGradient(cx, cy, hub_r)
-    hub_grad.setColorAt(0.45, QColor(200, 215, 235, 190))
-    hub_grad.setColorAt(0.75, QColor(240, 246, 255, 140))
-    hub_grad.setColorAt(1.0, QColor(148, 163, 184, 210))
-    p.setPen(QPen(QColor(255, 255, 255, 175), 1.5))
-    p.setBrush(QBrush(hub_grad))
-    p.drawEllipse(QRectF(cx - hub_r, cy - hub_r, hub_r * 2.0, hub_r * 2.0))
-
-    # Clear center hole
-    p.setCompositionMode(QPainter.CompositionMode_Clear)
-    p.setBrush(Qt.black)
-    p.setPen(Qt.NoPen)
-    p.drawEllipse(QRectF(cx - hole_r, cy - hole_r, hole_r * 2.0, hole_r * 2.0))
-    p.end()
-    return img.convertToFormat(QImage.Format_RGBA8888)
-
-
-def _procedural_cartridge_image(front_img: QImage, profile: CaseProfile, title: str) -> QImage:
-    w, h = 224, 280
-    img = QImage(w, h, QImage.Format_RGBA8888)
-    base = QColor("#2a2f3a")
-    if profile.key in {"switch", "switch2"}:
-        base = QColor("#181b22")
-    elif profile.key in {"3ds", "nds", "ds"}:
-        base = QColor("#353942")
-    elif profile.key == "gba":
-        base = QColor("#272b36")
-    elif profile.key in {"snes", "n64", "nes"}:
-        base = QColor("#6b7280")
-    img.fill(base)
-
-    p = QPainter(img)
-    p.setRenderHint(QPainter.Antialiasing, True)
-    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-
-    # Molded top grip ridges
-    for i in range(4):
-        y = 12 + i * 7
-        p.fillRect(18, y, w - 36, 3, base.darker(135))
-        p.fillRect(18, y + 3, w - 36, 1, base.lighter(118))
-
-    # Sticker label inset
-    label_rect = QRectF(20, 48, w - 40, h - 84)
-    p.setPen(QPen(base.darker(150), 2.0))
-    p.setBrush(QColor("#111827"))
-    p.drawRoundedRect(label_rect, 10, 10)
-
-    clip = QPainterPath()
-    clip.addRoundedRect(label_rect.adjusted(2, 2, -2, -2), 8, 8)
-    p.save()
-    p.setClipPath(clip)
-    if not front_img.isNull():
-        p.drawImage(label_rect, front_img)
-    # Bottom title strip on cartridge sticker
-    p.fillRect(QRectF(label_rect.left(), label_rect.bottom() - 34, label_rect.width(), 34), QColor(10, 13, 20, 205))
-    p.setPen(QColor("#f8fafc"))
-    p.setFont(QFont("Segoe UI", 9, QFont.Bold))
-    p.drawText(
-        QRectF(label_rect.left() + 6, label_rect.bottom() - 32, label_rect.width() - 12, 30),
-        Qt.AlignCenter,
-        (title or profile.label or "")[:20],
-    )
-    p.restore()
-
-    # Molded bottom arrow / contact notch hint
-    p.fillRect(QRectF(w * 0.36, h - 22, w * 0.28, 10), base.darker(130))
-    p.end()
-    return img.convertToFormat(QImage.Format_RGBA8888)
-
-
 def _procedural_interior_art(
-    front_img: QImage, back_img: QImage, profile: CaseProfile, title: str
+    cover_img: QImage, profile: CaseProfile, title: str
 ) -> QImage:
+    """Render 100% opaque interior lid artwork using only raw game cover (never back cover)."""
     w, h = 256, 360
     img = QImage(w, h, QImage.Format_RGBA8888)
     shell = QColor(profile.shell_color)
     bg = shell.darker(260) if shell.lightness() > 60 else QColor("#12161f")
+    bg.setAlpha(255)
     img.fill(bg)
 
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing, True)
     p.setRenderHint(QPainter.SmoothPixmapTransform, True)
 
-    src = back_img if not back_img.isNull() else front_img
-    if not src.isNull():
-        p.setOpacity(0.32)
-        p.drawImage(QRectF(8, 8, w - 16, h - 16), src)
+    if not cover_img.isNull():
+        p.setOpacity(0.24)
+        p.drawImage(QRectF(10, 10, w - 20, h - 20), cover_img)
         p.setOpacity(1.0)
 
-    # Dark vignette & subtle vertical spine shadow
+    # Dark opaque vignette & subtle vertical spine shadow
     grad = QLinearGradient(0, 0, w, 0)
-    grad.setColorAt(0.0, QColor(8, 10, 16, 170))
-    grad.setColorAt(0.18, QColor(8, 10, 16, 75))
-    grad.setColorAt(0.85, QColor(8, 10, 16, 85))
-    grad.setColorAt(1.0, QColor(8, 10, 16, 195))
+    grad.setColorAt(0.0, QColor(8, 10, 16, 210))
+    grad.setColorAt(0.18, QColor(8, 10, 16, 120))
+    grad.setColorAt(0.85, QColor(8, 10, 16, 125))
+    grad.setColorAt(1.0, QColor(8, 10, 16, 220))
     p.fillRect(0, 0, w, h, grad)
 
-    # Inner booklet / manual hint card
-    p.setPen(QPen(QColor(255, 255, 255, 36), 1.5))
-    p.setBrush(QColor(15, 20, 30, 110))
+    # Inner booklet / manual card
+    p.setPen(QPen(QColor(255, 255, 255, 44), 1.5))
+    p.setBrush(QColor(15, 20, 30, 185))
     p.drawRoundedRect(QRectF(22, 28, w - 44, h - 56), 8, 8)
 
-    p.setPen(QColor(241, 245, 249, 175))
+    p.setPen(QColor(241, 245, 249, 215))
     p.setFont(QFont("Segoe UI", 10, QFont.Bold))
-    p.drawText(QRectF(30, h * 0.42, w - 60, 48), Qt.AlignCenter | Qt.TextWordWrap, title or profile.label)
+    p.drawText(QRectF(30, h * 0.42, w - 60, 48), Qt.AlignCenter | Qt.TextWordWrap, title or profile.key.upper())
     p.end()
     return img.convertToFormat(QImage.Format_RGBA8888)
 
@@ -565,11 +430,11 @@ def _procedural_tray_image(profile: CaseProfile) -> QImage:
     img = QImage(w, h, QImage.Format_RGBA8888)
     shell = QColor(profile.shell_color)
     tray = shell.darker(220) if shell.lightness() > 70 else QColor("#151922")
+    tray.setAlpha(255)
     img.fill(tray)
 
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing, True)
-    # Recessed circular / rectangular well shadow
     cx, cy = w * 0.5, h * 0.5
     if media_kind_for_profile(profile.key) == "cartridge":
         well = QRectF(w * 0.23, h * 0.26, w * 0.54, h * 0.48)
@@ -781,6 +646,7 @@ class Case3DRenderer:
         rim_color: Optional[QColor] = None,
         open_angle: float = 0.0,
         game_title: str = "",
+        cover_pix: Optional[QPixmap] = None,
     ) -> Optional[QPixmap]:
         if not self._ensure_gl() or self._ctx is None or self._surf is None or self._prog is None:
             return None
@@ -811,6 +677,11 @@ class Case3DRenderer:
             )
             front_img = front_pix.toImage().convertToFormat(QImage.Format_RGBA8888)
             back_img = back_pix.toImage().convertToFormat(QImage.Format_RGBA8888)
+            raw_cover_img = (
+                cover_pix.toImage().convertToFormat(QImage.Format_RGBA8888)
+                if cover_pix is not None and not cover_pix.isNull()
+                else front_img
+            )
             if spine_img is None:
                 spine_img = _procedural_spine_image(profile)
             if right_img is None:
@@ -902,7 +773,7 @@ class Case3DRenderer:
                 )
 
                 # Emerging 3D cartridge from top opening
-                cart_img = _procedural_cartridge_image(front_img, profile, game_title)
+                cart_img = build_cartridge_image(raw_cover_img, profile, game_title)
                 cart_m = (
                     model
                     @ _mat4_translate(0.0, box_h * 0.24 + 0.36 * open_t, 0.01)
@@ -910,7 +781,7 @@ class Case3DRenderer:
                 )
                 self._draw_part(
                     gl,
-                    _build_simple_box(box_w * 0.64, box_h * 0.56, box_d * 0.42),
+                    _build_flat_quad(box_w * 0.64, box_h * 0.56, 0.016, facing=1.0),
                     cart_img,
                     proj @ cart_m,
                     cart_m[:3, :3],
@@ -932,45 +803,40 @@ class Case3DRenderer:
                     flap_m[:3, :3],
                 )
             else:
-                # Plastic / Jewel / Template side-hinged case
+                # Plastic / Jewel / Template side-hinged case (watertight opaque halves)
                 tray_d = box_d * 0.54
                 tray_z = -box_d * 0.23
                 tray_mesh = _build_rounded_case_mesh(
-                    box_w, box_h, tray_d, corner_radius=corner_r, bevel=0.004, front_uv=uv, back_uv=uv
+                    box_w, box_h, tray_d, corner_radius=corner_r, bevel=0.004,
+                    front_uv=(0.0, 0.0, 1.0, 1.0), back_uv=uv,
                 )
                 tray_m = model @ _mat4_translate(0.0, 0.0, tray_z)
                 tray_mvp = proj @ tray_m
                 tray_nmat = tray_m[:3, :3]
-                for face_name in ("back", "spine", "right", "top_cap", "bottom_cap"):
-                    self._draw_part(gl, tray_mesh[face_name], textures[face_name], tray_mvp, tray_nmat)
-
                 tray_img = _procedural_tray_image(profile)
-                self._draw_part(
-                    gl,
-                    _build_flat_quad(box_w * 0.94, box_h * 0.96, tray_d * 0.48, facing=1.0),
-                    tray_img,
-                    tray_mvp,
-                    tray_nmat,
-                )
+                tray_tex = {**textures, "front": tray_img}
+                for face_name, verts in tray_mesh.items():
+                    self._draw_part(gl, verts, tray_tex[face_name], tray_mvp, tray_nmat)
 
-                # Physical media inside the right tray
+                # Physical media inside the right tray (uses raw cover art)
                 media_kind = media_kind_for_profile(profile.key)
                 media_m = model @ _mat4_translate(0.0, 0.0, tray_z + tray_d * 0.5 + 0.008)
                 media_mvp = proj @ media_m
                 media_nmat = media_m[:3, :3]
                 if media_kind == "cartridge":
-                    cart_img = _procedural_cartridge_image(front_img, profile, game_title)
+                    cart_img = build_cartridge_image(raw_cover_img, profile, game_title)
                     self._draw_part(
                         gl,
-                        _build_simple_box(box_w * 0.44, box_h * 0.38, 0.016),
+                        _build_flat_quad(box_w * 0.52, box_w * 0.65, 0.004, facing=1.0),
                         cart_img,
                         media_mvp,
                         media_nmat,
                     )
                 else:
                     is_umd = media_kind == "umd"
+                    is_mini = (profile.key or "").strip().lower() == "gamecube"
                     if is_umd:
-                        umd_shell = _solid_rgba_image("#e2e8f0", alpha=210)
+                        umd_shell = _solid_rgba_image("#e2e8f0", alpha=225)
                         self._draw_part(
                             gl,
                             _build_simple_box(box_w * 0.54, box_w * 0.54, 0.012),
@@ -978,12 +844,12 @@ class Case3DRenderer:
                             media_mvp,
                             media_nmat,
                         )
-                    disc_r = min(box_w, box_h) * (0.24 if is_umd else 0.39)
+                    disc_r = min(box_w, box_h) * (0.24 if is_umd else (0.27 if is_mini else 0.39))
                     hole_r = disc_r * 0.16
-                    disc_img = _procedural_disc_image(front_img, profile, game_title, is_umd=is_umd)
+                    disc_img = build_disc_image(raw_cover_img, profile, game_title)
                     self._draw_part(
                         gl,
-                        _build_disc_mesh(disc_r, hole_r, 0.008 if is_umd else 0.003),
+                        _build_disc_mesh(disc_r, hole_r, 0.008 if is_umd else 0.004),
                         disc_img,
                         media_mvp,
                         media_nmat,
@@ -991,18 +857,19 @@ class Case3DRenderer:
                     # Raised center spindle hub
                     self._draw_part(
                         gl,
-                        _build_disc_mesh(hole_r * 0.95, 0.004, 0.011 if is_umd else 0.007, segments=24),
+                        _build_disc_mesh(hole_r * 0.95, 0.004, 0.011 if is_umd else 0.008, segments=24),
                         _solid_rgba_image("#1e293b"),
                         media_mvp,
                         media_nmat,
                     )
 
-                # Hinged front lid rotating around spine (-box_w * 0.5, 0, 0)
+                # Hinged front lid rotating around spine (-box_w * 0.5, 0, 0) — 100% opaque
                 lid_deg = -115.0 * open_t
                 lid_d = box_d * 0.46
                 lid_z = box_d * 0.27
                 lid_mesh = _build_rounded_case_mesh(
-                    box_w, box_h, lid_d, corner_radius=corner_r, bevel=0.004, front_uv=uv, back_uv=uv
+                    box_w, box_h, lid_d, corner_radius=corner_r, bevel=0.004,
+                    front_uv=uv, back_uv=(0.0, 0.0, 1.0, 1.0),
                 )
                 lid_pivot = (
                     model
@@ -1012,18 +879,12 @@ class Case3DRenderer:
                 )
                 lid_mvp = proj @ lid_pivot
                 lid_nmat = lid_pivot[:3, :3]
-                for face_name in ("front", "right", "top_cap", "bottom_cap"):
-                    self._draw_part(gl, lid_mesh[face_name], textures[face_name], lid_mvp, lid_nmat)
+                interior_img = _procedural_interior_art(raw_cover_img, profile, game_title)
+                lid_tex = {**textures, "back": interior_img}
+                for face_name, verts in lid_mesh.items():
+                    self._draw_part(gl, verts, lid_tex[face_name], lid_mvp, lid_nmat)
 
-                # Interior left art + two 3D manual clips
-                interior_img = _procedural_interior_art(front_img, back_img, profile, game_title)
-                self._draw_part(
-                    gl,
-                    _build_flat_quad(box_w * 0.94, box_h * 0.96, -lid_d * 0.48, facing=-1.0),
-                    interior_img,
-                    lid_mvp,
-                    lid_nmat,
-                )
+                # Two 3D manual clips on the opaque inner left face
                 clip_img = _solid_rgba_image("#111827")
                 clip_verts = _build_simple_box(box_w * 0.08, box_h * 0.032, 0.010)
                 for cy in (box_h * 0.30, -box_h * 0.30):

@@ -325,10 +325,12 @@ def test_open_case_3d_media_and_shelf_toggle() -> None:
         _build_disc_mesh,
         _build_flat_quad,
         _build_simple_box,
-        _procedural_cartridge_image,
-        _procedural_disc_image,
         _procedural_interior_art,
         _procedural_tray_image,
+    )
+    from umbral.ui.media_templates import (
+        build_cartridge_image,
+        build_disc_image,
         media_kind_for_profile,
     )
     from umbral.ui.sfx import _build_sound
@@ -337,16 +339,25 @@ def test_open_case_3d_media_and_shelf_toggle() -> None:
     assert media_kind_for_profile("ps2") == "disc"
     assert media_kind_for_profile("psp") == "umd"
     assert media_kind_for_profile("switch") == "cartridge"
+    assert media_kind_for_profile("switch2") == "cartridge"
+    assert media_kind_for_profile("3ds") == "cartridge"
     assert media_kind_for_profile("n64") == "cartridge"
 
     img = QImage(64, 64, QImage.Format_RGBA8888)
     img.fill(0xFF336699)
+    for key, prof in CASE_PROFILES.items():
+        kind = media_kind_for_profile(key)
+        if kind == "cartridge":
+            out = build_cartridge_image(img, prof, f"Test {key}")
+        else:
+            out = build_disc_image(img, prof, f"Test {key}")
+        assert not out.isNull()
+
     ps2_prof = CASE_PROFILES["ps2"]
-    n64_prof = CASE_PROFILES["n64"]
-    assert not _procedural_disc_image(img, ps2_prof, "Shadow of the Colossus").isNull()
-    assert not _procedural_cartridge_image(img, n64_prof, "Ocarina of Time").isNull()
-    assert not _procedural_interior_art(img, img, ps2_prof, "Shadow of the Colossus").isNull()
-    assert not _procedural_tray_image(ps2_prof).isNull()
+    interior = _procedural_interior_art(img, ps2_prof, "Shadow of the Colossus")
+    tray = _procedural_tray_image(ps2_prof)
+    assert not interior.isNull() and interior.pixelColor(10, 10).alpha() == 255
+    assert not tray.isNull() and tray.pixelColor(10, 10).alpha() == 255
 
     assert _build_disc_mesh(0.35, 0.06, 0.01).shape[1] == 8
     assert _build_simple_box(0.4, 0.5, 0.02).shape == (36, 8)
