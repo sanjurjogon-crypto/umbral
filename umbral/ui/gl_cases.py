@@ -34,7 +34,12 @@ from PySide6.QtOpenGL import (
 )
 
 from .cases import CaseProfile, load_case_overlay, load_spine_texture
-from .media_templates import build_cartridge_image, build_disc_image, media_kind_for_profile
+from .media_templates import (
+    build_cartridge_image,
+    build_disc_image,
+    build_tray_image,
+    media_kind_for_profile,
+)
 
 _VERT_SRC = """
 #version 120
@@ -388,70 +393,42 @@ def _solid_rgba_image(color_hex: str, alpha: int = 255) -> QImage:
 def _procedural_interior_art(
     cover_img: QImage, profile: CaseProfile, title: str
 ) -> QImage:
-    """Render 100% opaque interior lid artwork using only raw game cover (never back cover)."""
+    """Render 100% solid opaque interior lid plastic (zero exterior bleed-through)."""
+    del cover_img
     w, h = 256, 360
     img = QImage(w, h, QImage.Format_RGBA8888)
     shell = QColor(profile.shell_color)
-    bg = shell.darker(260) if shell.lightness() > 60 else QColor("#12161f")
+    bg = shell.darker(230) if shell.lightness() > 80 else QColor("#161a23")
     bg.setAlpha(255)
     img.fill(bg)
 
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing, True)
-    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
 
-    if not cover_img.isNull():
-        p.setOpacity(0.24)
-        p.drawImage(QRectF(10, 10, w - 20, h - 20), cover_img)
-        p.setOpacity(1.0)
-
-    # Dark opaque vignette & subtle vertical spine shadow
+    # Solid opaque molded inner lid shading & spine shadow
     grad = QLinearGradient(0, 0, w, 0)
-    grad.setColorAt(0.0, QColor(8, 10, 16, 210))
-    grad.setColorAt(0.18, QColor(8, 10, 16, 120))
-    grad.setColorAt(0.85, QColor(8, 10, 16, 125))
-    grad.setColorAt(1.0, QColor(8, 10, 16, 220))
+    grad.setColorAt(0.0, bg.darker(135))
+    grad.setColorAt(0.15, bg)
+    grad.setColorAt(0.85, bg)
+    grad.setColorAt(1.0, bg.darker(140))
     p.fillRect(0, 0, w, h, grad)
 
-    # Inner booklet / manual card
-    p.setPen(QPen(QColor(255, 255, 255, 44), 1.5))
-    p.setBrush(QColor(15, 20, 30, 185))
+    # Molded manual-holder inner frame
+    p.setPen(QPen(bg.lighter(135), 2.0))
+    p.setBrush(bg.darker(115))
     p.drawRoundedRect(QRectF(22, 28, w - 44, h - 56), 8, 8)
 
-    p.setPen(QColor(241, 245, 249, 215))
+    p.setPen(QColor(226, 232, 240, 190))
     p.setFont(QFont("Segoe UI", 10, QFont.Bold))
     p.drawText(QRectF(30, h * 0.42, w - 60, 48), Qt.AlignCenter | Qt.TextWordWrap, title or profile.key.upper())
     p.end()
     return img.convertToFormat(QImage.Format_RGBA8888)
 
 
-def _procedural_tray_image(profile: CaseProfile) -> QImage:
-    w, h = 256, 360
-    img = QImage(w, h, QImage.Format_RGBA8888)
-    shell = QColor(profile.shell_color)
-    tray = shell.darker(220) if shell.lightness() > 70 else QColor("#151922")
-    tray.setAlpha(255)
-    img.fill(tray)
-
-    p = QPainter(img)
-    p.setRenderHint(QPainter.Antialiasing, True)
-    cx, cy = w * 0.5, h * 0.5
-    if media_kind_for_profile(profile.key) == "cartridge":
-        well = QRectF(w * 0.23, h * 0.26, w * 0.54, h * 0.48)
-        p.setPen(QPen(tray.lighter(135), 2.0))
-        p.setBrush(tray.darker(155))
-        p.drawRoundedRect(well, 12, 12)
-    else:
-        r = min(w, h) * 0.41
-        well_grad = QRadialGradient(cx, cy, r)
-        well_grad.setColorAt(0.0, tray.darker(180))
-        well_grad.setColorAt(0.82, tray.darker(145))
-        well_grad.setColorAt(1.0, tray.lighter(125))
-        p.setPen(QPen(tray.lighter(130), 2.0))
-        p.setBrush(QBrush(well_grad))
-        p.drawEllipse(QRectF(cx - r, cy - r, r * 2.0, r * 2.0))
-    p.end()
-    return img.convertToFormat(QImage.Format_RGBA8888)
+def _procedural_tray_image(
+    profile: CaseProfile, box_w: float = 1.0, box_h: float = 1.0
+) -> QImage:
+    return build_tray_image(profile, box_w, box_h)
 
 
 def _build_flat_quad(w: float, h: float, z: float, facing: float = 1.0) -> np.ndarray:
@@ -813,7 +790,7 @@ class Case3DRenderer:
                 tray_m = model @ _mat4_translate(0.0, 0.0, tray_z)
                 tray_mvp = proj @ tray_m
                 tray_nmat = tray_m[:3, :3]
-                tray_img = _procedural_tray_image(profile)
+                tray_img = _procedural_tray_image(profile, box_w, box_h)
                 tray_tex = {**textures, "front": tray_img}
                 for face_name, verts in tray_mesh.items():
                     self._draw_part(gl, verts, tray_tex[face_name], tray_mvp, tray_nmat)

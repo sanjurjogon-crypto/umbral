@@ -290,9 +290,27 @@ def build_cartridge_image(cover_img: QImage, profile: CaseProfile, title: str) -
     # Top brand header
     hdr_col = QColor(hdr_hex)
     p.fillRect(QRectF(sticker.left(), sticker.top(), sticker.width(), hdr_h), hdr_col)
-    p.setPen(QColor("#0f172a" if hdr_col.lightness() > 175 else "#ffffff"))
-    p.setFont(QFont("Segoe UI", 9, QFont.Bold))
-    p.drawText(QRectF(sticker.left() + 6, sticker.top(), sticker.width() - 12, hdr_h), Qt.AlignCenter, hdr_text)
+    p.setFont(QFont("Segoe UI", 12, QFont.Bold))
+    if key == "3ds":
+        p.setPen(QColor("#111827"))
+        p.drawText(
+            QRectF(sticker.left() + 6, sticker.top(), sticker.width() - 52, hdr_h),
+            Qt.AlignRight | Qt.AlignVCenter,
+            "NINTENDO",
+        )
+        p.setPen(QColor("#e60012"))
+        p.drawText(
+            QRectF(sticker.right() - 44, sticker.top(), 38, hdr_h),
+            Qt.AlignLeft | Qt.AlignVCenter,
+            "3DS",
+        )
+    else:
+        p.setPen(QColor("#0f172a" if hdr_col.lightness() > 175 else "#ffffff"))
+        p.drawText(
+            QRectF(sticker.left() + 6, sticker.top(), sticker.width() - 12, hdr_h),
+            Qt.AlignCenter,
+            hdr_text,
+        )
 
     # Raw game cover inside center window
     p.fillRect(art_rect, QColor("#0f172a"))
@@ -311,5 +329,83 @@ def build_cartridge_image(cover_img: QImage, profile: CaseProfile, title: str) -
     if custom is not None:
         p.drawImage(sticker, custom)
     p.restore()
+    p.end()
+    return img.convertToFormat(QImage.Format_RGBA8888)
+
+
+def build_tray_image(profile: CaseProfile, box_w: float = 1.0, box_h: float = 1.0) -> QImage:
+    """Render an opaque molded plastic tray with a recessed well matching the exact media shape."""
+    w, h = 256, 360
+    img = QImage(w, h, QImage.Format_RGBA8888)
+    shell = QColor(profile.shell_color)
+    tray = shell.darker(210) if shell.lightness() > 80 else QColor("#1a1e28")
+    tray.setAlpha(255)
+    img.fill(tray)
+
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    cx, cy = w * 0.5, h * 0.5
+    kind = media_kind_for_profile(profile.key)
+
+    if kind == "cartridge":
+        key = (profile.key or "").strip().lower()
+        shape = _CART_SPECS.get(key, ("", "", "", "", "switch"))[4]
+        # Match the exact 3D cartridge quad proportions (box_w * 0.52 by box_w * 0.65)
+        aspect = max(0.25, float(box_w) / max(0.01, float(box_h)))
+        cart_w = w * 0.52 * 1.06
+        cart_h = h * (0.65 * aspect) * 1.06
+        left = cx - cart_w * 0.5
+        top = cy - cart_h * 0.5
+        right = left + cart_w
+        bottom = top + cart_h
+
+        well_path = QPainterPath()
+        if shape == "3ds_tab":
+            # Recessed slot shaped for the 3DS cartridge + top-right tab + finger notch
+            tab_w = cart_w * 0.08
+            tab_y = top + cart_h * 0.24
+            poly = QPolygonF([
+                QPointF(left, top),
+                QPointF(right, top),
+                QPointF(right, tab_y),
+                QPointF(right - tab_w, tab_y + 6),
+                QPointF(right - tab_w, bottom - 8),
+                QPointF(right - tab_w - 8, bottom),
+                QPointF(left + 8, bottom),
+                QPointF(left, bottom - 8),
+            ])
+            well_path.addPolygon(poly)
+            well_path.closeSubpath()
+        elif shape == "gb":
+            notch_x = left + cart_w * 0.84
+            notch_y = top + cart_h * 0.14
+            poly = QPolygonF([
+                QPointF(left, top), QPointF(notch_x, top), QPointF(notch_x, notch_y),
+                QPointF(right, notch_y), QPointF(right, bottom), QPointF(left, bottom),
+            ])
+            well_path.addPolygon(poly)
+            well_path.closeSubpath()
+        else:
+            well_path.addRoundedRect(QRectF(left, top, cart_w, cart_h), 10, 10)
+
+        p.setPen(QPen(tray.lighter(135), 2.0))
+        p.setBrush(tray.darker(165))
+        p.drawPath(well_path)
+        # Subtle finger-grip recess at the bottom of the cartridge slot
+        p.setPen(Qt.NoPen)
+        p.setBrush(tray.darker(190))
+        p.drawEllipse(QRectF(cx - 14, bottom - 6, 28, 12))
+    else:
+        is_umd = kind == "umd"
+        is_mini = (profile.key or "").strip().lower() == "gamecube"
+        r_ratio = 0.26 if is_umd else (0.29 if is_mini else 0.41)
+        r = min(w, h) * r_ratio
+        well_grad = QRadialGradient(cx, cy, r)
+        well_grad.setColorAt(0.0, tray.darker(180))
+        well_grad.setColorAt(0.82, tray.darker(145))
+        well_grad.setColorAt(1.0, tray.lighter(125))
+        p.setPen(QPen(tray.lighter(130), 2.0))
+        p.setBrush(QBrush(well_grad))
+        p.drawEllipse(QRectF(cx - r, cy - r, r * 2.0, r * 2.0))
     p.end()
     return img.convertToFormat(QImage.Format_RGBA8888)
