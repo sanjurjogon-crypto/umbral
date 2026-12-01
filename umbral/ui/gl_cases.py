@@ -37,7 +37,9 @@ from .cases import CaseProfile, load_case_overlay, load_spine_texture
 from .media_templates import (
     build_cartridge_image,
     build_disc_image,
+    build_interior_lid_image,
     build_tray_image,
+    cartridge_box_layout,
     media_kind_for_profile,
 )
 
@@ -393,36 +395,9 @@ def _solid_rgba_image(color_hex: str, alpha: int = 255) -> QImage:
 def _procedural_interior_art(
     cover_img: QImage, profile: CaseProfile, title: str
 ) -> QImage:
-    """Render 100% solid opaque interior lid plastic (zero exterior bleed-through)."""
-    del cover_img
-    w, h = 256, 360
-    img = QImage(w, h, QImage.Format_RGBA8888)
-    shell = QColor(profile.shell_color)
-    bg = shell.darker(230) if shell.lightness() > 80 else QColor("#161a23")
-    bg.setAlpha(255)
-    img.fill(bg)
-
-    p = QPainter(img)
-    p.setRenderHint(QPainter.Antialiasing, True)
-
-    # Solid opaque molded inner lid shading & spine shadow
-    grad = QLinearGradient(0, 0, w, 0)
-    grad.setColorAt(0.0, bg.darker(135))
-    grad.setColorAt(0.15, bg)
-    grad.setColorAt(0.85, bg)
-    grad.setColorAt(1.0, bg.darker(140))
-    p.fillRect(0, 0, w, h, grad)
-
-    # Molded manual-holder inner frame
-    p.setPen(QPen(bg.lighter(135), 2.0))
-    p.setBrush(bg.darker(115))
-    p.drawRoundedRect(QRectF(22, 28, w - 44, h - 56), 8, 8)
-
-    p.setPen(QColor(226, 232, 240, 190))
-    p.setFont(QFont("Segoe UI", 10, QFont.Bold))
-    p.drawText(QRectF(30, h * 0.42, w - 60, 48), Qt.AlignCenter | Qt.TextWordWrap, title or profile.key.upper())
-    p.end()
-    return img.convertToFormat(QImage.Format_RGBA8888)
+    """Render 100% solid opaque interior lid plastic (zero exterior bleed-through or text)."""
+    del cover_img, title
+    return build_interior_lid_image(profile)
 
 
 def _procedural_tray_image(
@@ -738,8 +713,8 @@ class Case3DRenderer:
                 for face_name in ("front", "back", "spine", "right", "bottom_cap"):
                     self._draw_part(gl, mesh[face_name], textures[face_name], mvp, normal_mat)
 
-                # Dark cardboard interior cavity at the open top
-                dark_card = _solid_rgba_image("#1e1b18")
+                # Kraft cardboard interior cavity at the open top
+                dark_card = _solid_rgba_image("#8c6d4a")
                 cavity_m = model @ _mat4_translate(0.0, box_h * 0.492, 0.0) @ _mat4_rotate_x(-90.0)
                 self._draw_part(
                     gl,
@@ -801,13 +776,15 @@ class Case3DRenderer:
                 media_mvp = proj @ media_m
                 media_nmat = media_m[:3, :3]
                 if media_kind == "cartridge":
+                    cw_3d, ch_3d, y_off_3d = cartridge_box_layout(profile.key, box_w, box_h)
+                    cart_m = model @ _mat4_translate(0.0, y_off_3d, tray_z + tray_d * 0.5 + 0.008)
                     cart_img = build_cartridge_image(raw_cover_img, profile, game_title)
                     self._draw_part(
                         gl,
-                        _build_flat_quad(box_w * 0.52, box_w * 0.65, 0.004, facing=1.0),
+                        _build_flat_quad(cw_3d, ch_3d, 0.004, facing=1.0),
                         cart_img,
-                        media_mvp,
-                        media_nmat,
+                        proj @ cart_m,
+                        cart_m[:3, :3],
                     )
                 else:
                     is_umd = media_kind == "umd"

@@ -92,12 +92,13 @@ _DISC_SPECS: dict[str, tuple[str, str, str, bool, bool]] = {
 }
 
 
-def build_disc_image(cover_img: QImage, profile: CaseProfile, title: str) -> QImage:
-    """Render an authentic platform-styled optical disc or UMD texture using raw cover art."""
+def build_disc_image(cover_img: QImage, profile: CaseProfile, title: str = "") -> QImage:
+    """Render an authentic optical disc or UMD texture with pure cover art (no text)."""
+    del title
     key = (profile.key or "").strip().lower()
     is_umd = key == "psp"
-    accent_hex, band_bg_hex, brand_text, is_black, is_mini = _DISC_SPECS.get(
-        key, (profile.shell_color, "#111827", (key or "DISC").upper(), False, False)
+    accent_hex, _, _, is_black, is_mini = _DISC_SPECS.get(
+        key, (profile.shell_color, "#111827", "", False, False)
     )
     size = 256
     img = QImage(size, size, QImage.Format_RGBA8888)
@@ -125,45 +126,29 @@ def build_disc_image(cover_img: QImage, profile: CaseProfile, title: str) -> QIm
     if not cover_img.isNull():
         _draw_cover_fit(p, QRectF(0, 0, size, size), cover_img)
 
-    # Metallic optical sheen across label
+    # Subtle optical iridescent sheen across the disc face
     sheen = QLinearGradient(0, 0, size, size)
-    sheen.setColorAt(0.0, QColor(255, 255, 255, 48))
+    sheen.setColorAt(0.0, QColor(255, 255, 255, 44))
     sheen.setColorAt(0.45, QColor(255, 255, 255, 0))
-    sheen.setColorAt(0.75, QColor(148, 197, 255, 38))
-    sheen.setColorAt(1.0, QColor(10, 14, 22, 58))
+    sheen.setColorAt(0.75, QColor(148, 197, 255, 36))
+    sheen.setColorAt(1.0, QColor(10, 14, 22, 48))
     p.fillRect(0, 0, size, size, sheen)
-
-    # Top platform brand arc/pill & bottom title strip
-    band_col = QColor(band_bg_hex)
-    band_col.setAlpha(224)
-    p.fillRect(QRectF(0, 0, size, size * 0.19), band_col)
-    p.fillRect(QRectF(0, size * 0.77, size, size * 0.23), band_col)
-
-    is_light_band = band_col.lightness() > 170
-    p.setPen(QColor("#0f172a" if is_light_band else "#f8fafc"))
-    p.setFont(QFont("Segoe UI", 9, QFont.Bold))
-    p.drawText(QRectF(0, size * 0.04, size, size * 0.14), Qt.AlignCenter, brand_text)
-
-    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-    p.drawText(
-        QRectF(size * 0.15, size * 0.78, size * 0.70, size * 0.14),
-        Qt.AlignCenter,
-        (title or "")[:22],
-    )
     if custom is not None:
         p.drawImage(QRectF(0, 0, size, size), custom)
     p.restore()
 
-    # Outer edge & center clear clamping ring
-    p.setPen(QPen(QColor(accent_hex), 3.0))
+    # Outer polycarbonate/silver rim & center clamping ring (no text)
+    rim_col = QColor(accent_hex)
+    rim_col.setAlpha(190)
+    p.setPen(QPen(rim_col, 2.5))
     p.setBrush(Qt.NoBrush)
     p.drawEllipse(QRectF(cx - outer_r + 1.5, cy - outer_r + 1.5, (outer_r - 1.5) * 2.0, (outer_r - 1.5) * 2.0))
 
     hub_grad = QRadialGradient(cx, cy, hub_r)
-    hub_grad.setColorAt(0.42, QColor(210, 224, 240, 200))
-    hub_grad.setColorAt(0.76, QColor(248, 250, 252, 145))
-    hub_grad.setColorAt(1.0, QColor(148, 163, 184, 220))
-    p.setPen(QPen(QColor(255, 255, 255, 190), 1.5))
+    hub_grad.setColorAt(0.42, QColor(210, 224, 240, 205))
+    hub_grad.setColorAt(0.76, QColor(248, 250, 252, 150))
+    hub_grad.setColorAt(1.0, QColor(148, 163, 184, 225))
+    p.setPen(QPen(QColor(255, 255, 255, 195), 1.5))
     p.setBrush(QBrush(hub_grad))
     p.drawEllipse(QRectF(cx - hub_r, cy - hub_r, hub_r * 2.0, hub_r * 2.0))
 
@@ -333,8 +318,28 @@ def build_cartridge_image(cover_img: QImage, profile: CaseProfile, title: str) -
     return img.convertToFormat(QImage.Format_RGBA8888)
 
 
+def cartridge_box_layout(
+    profile_key: str, box_w: float, box_h: float
+) -> tuple[float, float, float]:
+    """Return real-world (cart_w, cart_h, y_offset) in 3D case units."""
+    key = (profile_key or "").strip().lower()
+    if key in {"switch", "switch2"}:
+        # 170mm tall case vs 31x21mm game card anchored near bottom-center
+        return (box_w * 0.27, box_h * 0.22, -box_h * 0.22)
+    if key == "psvita":
+        # 135mm tall case vs 30x22mm Vita card
+        return (box_w * 0.28, box_h * 0.25, -box_h * 0.08)
+    if key in {"3ds", "nds"}:
+        # 136-140mm tall case vs 35x35mm DS/3DS card
+        return (box_w * 0.34, box_w * 0.37, -box_h * 0.04)
+    if key in {"amiga", "c64"}:
+        # 3.5" floppy diskette
+        return (box_w * 0.54, box_w * 0.56, 0.0)
+    return (box_w * 0.48, box_w * 0.60, 0.0)
+
+
 def build_tray_image(profile: CaseProfile, box_w: float = 1.0, box_h: float = 1.0) -> QImage:
-    """Render an opaque molded plastic tray with a recessed well matching the exact media shape."""
+    """Render an opaque molded plastic tray with realistic hub rosette, finger cutouts, or fitted cart slot."""
     w, h = 256, 360
     img = QImage(w, h, QImage.Format_RGBA8888)
     shell = QColor(profile.shell_color)
@@ -350,29 +355,28 @@ def build_tray_image(profile: CaseProfile, box_w: float = 1.0, box_h: float = 1.
     if kind == "cartridge":
         key = (profile.key or "").strip().lower()
         shape = _CART_SPECS.get(key, ("", "", "", "", "switch"))[4]
-        # Match the exact 3D cartridge quad proportions (box_w * 0.52 by box_w * 0.65)
-        aspect = max(0.25, float(box_w) / max(0.01, float(box_h)))
-        cart_w = w * 0.52 * 1.06
-        cart_h = h * (0.65 * aspect) * 1.06
+        cw_3d, ch_3d, y_off_3d = cartridge_box_layout(key, box_w, box_h)
+        cart_w = w * (cw_3d / max(0.01, box_w)) * 1.08
+        cart_h = h * (ch_3d / max(0.01, box_h)) * 1.08
+        slot_cy = cy - h * (y_off_3d / max(0.01, box_h))
         left = cx - cart_w * 0.5
-        top = cy - cart_h * 0.5
+        top = slot_cy - cart_h * 0.5
         right = left + cart_w
         bottom = top + cart_h
 
         well_path = QPainterPath()
         if shape == "3ds_tab":
-            # Recessed slot shaped for the 3DS cartridge + top-right tab + finger notch
             tab_w = cart_w * 0.08
             tab_y = top + cart_h * 0.24
             poly = QPolygonF([
                 QPointF(left, top),
                 QPointF(right, top),
                 QPointF(right, tab_y),
-                QPointF(right - tab_w, tab_y + 6),
-                QPointF(right - tab_w, bottom - 8),
-                QPointF(right - tab_w - 8, bottom),
-                QPointF(left + 8, bottom),
-                QPointF(left, bottom - 8),
+                QPointF(right - tab_w, tab_y + 5),
+                QPointF(right - tab_w, bottom - 7),
+                QPointF(right - tab_w - 7, bottom),
+                QPointF(left + 7, bottom),
+                QPointF(left, bottom - 7),
             ])
             well_path.addPolygon(poly)
             well_path.closeSubpath()
@@ -386,15 +390,20 @@ def build_tray_image(profile: CaseProfile, box_w: float = 1.0, box_h: float = 1.
             well_path.addPolygon(poly)
             well_path.closeSubpath()
         else:
-            well_path.addRoundedRect(QRectF(left, top, cart_w, cart_h), 10, 10)
+            well_path.addRoundedRect(QRectF(left, top, cart_w, cart_h), 8, 8)
 
+        # Molded retention rails & finger-eject recess
         p.setPen(QPen(tray.lighter(135), 2.0))
         p.setBrush(tray.darker(165))
         p.drawPath(well_path)
-        # Subtle finger-grip recess at the bottom of the cartridge slot
         p.setPen(Qt.NoPen)
-        p.setBrush(tray.darker(190))
-        p.drawEllipse(QRectF(cx - 14, bottom - 6, 28, 12))
+        p.setBrush(tray.darker(195))
+        p.drawEllipse(QRectF(cx - 12, bottom - 5, 24, 10))
+        if key in {"switch", "switch2"}:
+            # Subtle weight-saving molded inner frame lines above the Switch card
+            p.setPen(QPen(tray.darker(135), 1.5))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(w * 0.14, h * 0.10, w * 0.72, h * 0.42), 10, 10)
     else:
         is_umd = kind == "umd"
         is_mini = (profile.key or "").strip().lower() == "gamecube"
@@ -407,5 +416,57 @@ def build_tray_image(profile: CaseProfile, box_w: float = 1.0, box_h: float = 1.
         p.setPen(QPen(tray.lighter(130), 2.0))
         p.setBrush(QBrush(well_grad))
         p.drawEllipse(QRectF(cx - r, cy - r, r * 2.0, r * 2.0))
+
+        # Finger-eject thumb cutouts (left & right of the disc well)
+        if not is_umd:
+            p.setPen(Qt.NoPen)
+            p.setBrush(tray.darker(175))
+            p.drawEllipse(QRectF(cx - r - 12, cy - 16, 24, 32))
+            p.drawEllipse(QRectF(cx + r - 12, cy - 16, 24, 32))
+
+        # Center push-button rosette hub
+        hub_r = r * 0.22
+        p.setPen(QPen(tray.lighter(145), 1.5))
+        p.setBrush(tray.darker(130))
+        p.drawEllipse(QRectF(cx - hub_r, cy - hub_r, hub_r * 2.0, hub_r * 2.0))
+    p.end()
+    return img.convertToFormat(QImage.Format_RGBA8888)
+
+
+def build_interior_lid_image(profile: CaseProfile) -> QImage:
+    """Render 100% solid opaque molded inner lid plastic (no title or emulator text)."""
+    w, h = 256, 360
+    img = QImage(w, h, QImage.Format_RGBA8888)
+    shell = QColor(profile.shell_color)
+    bg = shell.darker(230) if shell.lightness() > 80 else QColor("#161a23")
+    bg.setAlpha(255)
+    img.fill(bg)
+
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing, True)
+
+    grad = QLinearGradient(0, 0, w, 0)
+    grad.setColorAt(0.0, bg.darker(135))
+    grad.setColorAt(0.15, bg)
+    grad.setColorAt(0.85, bg)
+    grad.setColorAt(1.0, bg.darker(140))
+    p.fillRect(0, 0, w, h, grad)
+
+    key = (profile.key or "").strip().lower()
+    if key in {"ps2", "gamecube"}:
+        # Authentic molded Memory Card holder slot on top-left of inner lid
+        mc_rect = QRectF(34, 34, 86, 62)
+        p.setPen(QPen(bg.lighter(140), 2.0))
+        p.setBrush(bg.darker(135))
+        p.drawRoundedRect(mc_rect, 6, 6)
+        p.fillRect(QRectF(mc_rect.left() + 12, mc_rect.bottom() - 8, mc_rect.width() - 24, 4), bg.darker(175))
+        frame_rect = QRectF(22, 112, w - 44, h - 140)
+    else:
+        frame_rect = QRectF(22, 28, w - 44, h - 56)
+
+    # Molded manual-holder inner frame (zero text)
+    p.setPen(QPen(bg.lighter(135), 2.0))
+    p.setBrush(bg.darker(115))
+    p.drawRoundedRect(frame_rect, 8, 8)
     p.end()
     return img.convertToFormat(QImage.Format_RGBA8888)
