@@ -55,6 +55,34 @@ def media_kind_for_profile(profile_key: str) -> str:
     return "disc"
 
 
+def media_depth_for_profile(profile_key: str) -> float:
+    """Return realistic 3D thickness in normalized box_h=1.0 units (disc < mini-cart < retro-cart)."""
+    key = (profile_key or "").strip().lower()
+    kind = media_kind_for_profile(key)
+    if kind == "disc":
+        return 0.010
+    if kind == "umd":
+        return 0.032
+    if key in {"switch", "switch2", "psvita"}:
+        return 0.024
+    if key in {"3ds", "nds"}:
+        return 0.032
+    if key in {"pce", "amiga", "c64"}:
+        return 0.022
+    if key in {"gb", "gbc", "gba", "gamegear"}:
+        return 0.052
+    return 0.078
+
+
+def cartridge_shape_info(profile_key: str) -> tuple[str, str]:
+    """Return (shape_style, shell_hex) for a cartridge profile."""
+    key = (profile_key or "").strip().lower()
+    shell_hex, _, _, _, shape = _CART_SPECS.get(
+        key, ("#2a2f3a", "#111827", "", "", "switch")
+    )
+    return shape, shell_hex
+
+
 def _load_custom_media_template(profile_key: str) -> Optional[QImage]:
     path = _ASSETS_MEDIA_DIR / f"{(profile_key or '').strip().lower()}.png"
     if not path.is_file():
@@ -191,7 +219,7 @@ def build_cartridge_image(cover_img: QImage, profile: CaseProfile, title: str) -
     shell_hex, hdr_hex, hdr_text, footer_code, shape = _CART_SPECS.get(
         key, ("#2a2f3a", "#111827", (key or "CART").upper(), "UMBRAL-ROM", "switch")
     )
-    w, h = 256, 320
+    w, h = (256, 266) if shape in {"3ds_tab", "nds"} else (256, 320)
     img = QImage(w, h, QImage.Format_RGBA8888)
     img.fill(Qt.transparent)
 
@@ -204,11 +232,11 @@ def build_cartridge_image(cover_img: QImage, profile: CaseProfile, title: str) -
     shell_path = QPainterPath()
 
     if shape == "3ds_tab":
-        # Authentic Nintendo 3DS cartridge silhouette with top-right protruding tab
+        # Authentic Nintendo 3DS cartridge silhouette (~33x35mm square + top-right tab)
         poly = QPolygonF([
-            QPointF(16, 12), QPointF(240, 12), QPointF(240, 74),
-            QPointF(224, 82), QPointF(224, 294), QPointF(210, 308),
-            QPointF(30, 308), QPointF(16, 294),
+            QPointF(16, 12), QPointF(240, 12), QPointF(240, 62),
+            QPointF(224, 70), QPointF(224, h - 22), QPointF(210, h - 10),
+            QPointF(30, h - 10), QPointF(16, h - 22),
         ])
         shell_path.addPolygon(poly)
         shell_path.closeSubpath()
@@ -216,7 +244,7 @@ def build_cartridge_image(cover_img: QImage, profile: CaseProfile, title: str) -
         # Classic GB/GBC cartridge with top-right power-switch notch
         poly = QPolygonF([
             QPointF(16, 16), QPointF(204, 16), QPointF(204, 48),
-            QPointF(240, 48), QPointF(240, 304), QPointF(16, 304),
+            QPointF(240, 48), QPointF(240, h - 16), QPointF(16, h - 16),
         ])
         shell_path.addPolygon(poly)
         shell_path.closeSubpath()
@@ -324,14 +352,14 @@ def cartridge_box_layout(
     """Return real-world (cart_w, cart_h, y_offset) in 3D case units."""
     key = (profile_key or "").strip().lower()
     if key in {"switch", "switch2"}:
-        # 170mm tall case vs 31x21mm game card anchored near bottom-center
-        return (box_w * 0.27, box_h * 0.22, -box_h * 0.22)
+        # 170x105mm case vs 31x21mm tall & narrow game card anchored near bottom-center
+        return (box_w * 0.20, box_h * 0.185, -box_h * 0.22)
     if key == "psvita":
-        # 135mm tall case vs 30x22mm Vita card
-        return (box_w * 0.28, box_h * 0.25, -box_h * 0.08)
+        # 135x105mm case vs 30x22mm Vita card
+        return (box_w * 0.22, box_h * 0.21, -box_h * 0.08)
     if key in {"3ds", "nds"}:
-        # 136-140mm tall case vs 35x35mm DS/3DS card
-        return (box_w * 0.34, box_w * 0.37, -box_h * 0.04)
+        # 136x124mm case vs 35x33mm nearly-square DS/3DS card
+        return (box_w * 0.31, box_w * 0.32, -box_h * 0.04)
     if key in {"amiga", "c64"}:
         # 3.5" floppy diskette
         return (box_w * 0.54, box_w * 0.56, 0.0)
@@ -539,7 +567,7 @@ def build_cartridge_back_image(profile: CaseProfile) -> QImage:
     shell_hex, _, _, _, shape = _CART_SPECS.get(
         key, ("#2a2f3a", "#111827", "", "", "switch")
     )
-    w, h = 256, 320
+    w, h = (256, 266) if shape in {"3ds_tab", "nds"} else (256, 320)
     img = QImage(w, h, QImage.Format_RGBA8888)
     img.fill(Qt.transparent)
     p = QPainter(img)
@@ -549,16 +577,16 @@ def build_cartridge_back_image(profile: CaseProfile) -> QImage:
     shell_path = QPainterPath()
     if shape == "3ds_tab":
         poly = QPolygonF([
-            QPointF(16, 12), QPointF(240, 12), QPointF(240, 74),
-            QPointF(224, 82), QPointF(224, 294), QPointF(210, 308),
-            QPointF(30, 308), QPointF(16, 294),
+            QPointF(16, 12), QPointF(240, 12), QPointF(240, 62),
+            QPointF(224, 70), QPointF(224, h - 22), QPointF(210, h - 10),
+            QPointF(30, h - 10), QPointF(16, h - 22),
         ])
         shell_path.addPolygon(poly)
         shell_path.closeSubpath()
     elif shape == "gb":
         poly = QPolygonF([
             QPointF(16, 16), QPointF(204, 16), QPointF(204, 48),
-            QPointF(240, 48), QPointF(240, 304), QPointF(16, 304),
+            QPointF(240, 48), QPointF(240, h - 16), QPointF(16, h - 16),
         ])
         shell_path.addPolygon(poly)
         shell_path.closeSubpath()
