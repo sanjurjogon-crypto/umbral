@@ -618,6 +618,7 @@ class ShelfCanvas(QWidget):
     flipped_changed = Signal(bool)
     back_zoom_changed = Signal(bool)
     case_open_changed = Signal(bool)
+    media_pulled_changed = Signal(bool)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -716,6 +717,12 @@ class ShelfCanvas(QWidget):
         self._case_open_anim = QPropertyAnimation(self, b"case_open", self)
         self._case_open_anim.setDuration(340)
         self._case_open_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        self._media_pull = 0.0
+        self._media_pull_target = 0.0
+        self._media_pull_anim = QPropertyAnimation(self, b"media_pull", self)
+        self._media_pull_anim.setDuration(320)
+        self._media_pull_anim.setEasingCurve(QEasingCurve.OutCubic)
 
         self._tilt_timer = QTimer(self)
         self._tilt_timer.setInterval(16)
@@ -1089,10 +1096,19 @@ class ShelfCanvas(QWidget):
                 self.activated.emit(game)
             event.accept()
             return
-        if key == Qt.Key_Escape and self.is_back_zoomed():
-            self.set_back_zoom(False)
-            event.accept()
-            return
+        if key == Qt.Key_Escape:
+            if self.is_media_pulled():
+                self.set_media_pulled(False)
+                event.accept()
+                return
+            if self.is_case_open():
+                self.set_case_open(False)
+                event.accept()
+                return
+            if self.is_back_zoomed():
+                self.set_back_zoom(False)
+                event.accept()
+                return
         if key == Qt.Key_F and event.modifiers() == Qt.NoModifier:
             if self.items:
                 self.toggle_back_zoom()
@@ -1101,6 +1117,11 @@ class ShelfCanvas(QWidget):
         if key == Qt.Key_O and event.modifiers() == Qt.NoModifier:
             if self.items:
                 self.toggle_case_open()
+            event.accept()
+            return
+        if key == Qt.Key_E and event.modifiers() == Qt.NoModifier:
+            if self.items:
+                self.toggle_media_pulled()
             event.accept()
             return
         if key in (Qt.Key_I, Qt.Key_Up):
@@ -1257,7 +1278,10 @@ class ShelfCanvas(QWidget):
                 return
             position = self._hit_test(event.position())
             if position == self.index and position >= 0:
-                self.toggle_flip()
+                if self.is_case_open():
+                    self.toggle_media_pulled()
+                else:
+                    self.toggle_flip()
             elif position >= 0:
                 self.step(position - self.index)
             event.accept()
@@ -1767,6 +1791,8 @@ class ShelfCanvas(QWidget):
                 self.toggle_flip()
             self._inspect_yaw = 0.0
             self._inspect_pitch = 0.0
+        elif self.is_media_pulled():
+            self.set_media_pulled(False)
         if changed:
             item = self._current_item()
             if item is not None and item.profile.shell_kind == "cardboard":
@@ -1786,6 +1812,45 @@ class ShelfCanvas(QWidget):
 
     def toggle_case_open(self) -> None:
         self.set_case_open(not self.is_case_open())
+
+    def _get_media_pull(self) -> float:
+        return self._media_pull
+
+    def _set_media_pull(self, value: float) -> None:
+        self._media_pull = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    media_pull = Property(float, _get_media_pull, _set_media_pull)
+
+    def is_media_pulled(self) -> bool:
+        return self._media_pull_target >= 0.5
+
+    def set_media_pulled(self, pulled: bool) -> None:
+        if pulled and not self.items:
+            return
+        target = 1.0 if pulled else 0.0
+        changed = abs(target - self._media_pull_target) > 0.01
+        self._media_pull_target = target
+        if target >= 0.5:
+            if not self.is_case_open():
+                self.set_case_open(True)
+            self._inspect_yaw = 0.0
+            self._inspect_pitch = 0.0
+        if changed:
+            play_ui_sound("eject_media" if target >= 0.5 else "insert_media")
+        self._media_pull_anim.stop()
+        if is_reduced_motion():
+            self._media_pull = target
+            self.update()
+        else:
+            self._media_pull_anim.setStartValue(self._media_pull)
+            self._media_pull_anim.setEndValue(target)
+            self._media_pull_anim.start()
+        if changed:
+            self.media_pulled_changed.emit(target >= 0.5)
+
+    def toggle_media_pulled(self) -> None:
+        self.set_media_pulled(not self.is_media_pulled())
 
     def inspect_by(self, dx_deg: float, dy_deg: float) -> None:
         if not self.is_back_zoomed():
@@ -1809,15 +1874,19 @@ class ShelfCanvas(QWidget):
         self._flip_anim.stop()
         self._back_zoom_anim.stop()
         self._case_open_anim.stop()
+        self._media_pull_anim.stop()
         was_flipped = self._flip_target >= 0.5 or self._flip_angle != 0.0
         was_zoomed = self._back_zoom_target >= 0.5 or self._back_zoom != 0.0
         was_open = self._case_open_target >= 0.5 or self._case_open != 0.0
+        was_pulled = self._media_pull_target >= 0.5 or self._media_pull != 0.0
         self._flip_target = 0.0
         self._flip_angle = 0.0
         self._back_zoom_target = 0.0
         self._back_zoom = 0.0
         self._case_open_target = 0.0
         self._case_open = 0.0
+        self._media_pull_target = 0.0
+        self._media_pull = 0.0
         self._inspect_yaw = 0.0
         self._inspect_pitch = 0.0
         self._back_scroll = 0.0
@@ -1828,6 +1897,8 @@ class ShelfCanvas(QWidget):
             self.back_zoom_changed.emit(False)
         if was_open:
             self.case_open_changed.emit(False)
+        if was_pulled:
+            self.media_pulled_changed.emit(False)
 
     def toggle_flip(self) -> None:
         if not self.items:
@@ -2297,15 +2368,23 @@ class ShelfCanvas(QWidget):
         )
         rim_col = item.dominant if self._halo_enabled else QColor(active_style().accent)
         open_t = self._case_open if selected else 0.0
+        pull_t = self._media_pull if (selected and open_t > 0.005) else 0.0
+        box_rx = rx * (1.0 - pull_t)
+        box_ry = ry * (1.0 - pull_t) - 8.0 * pull_t
+        media_rx = inspect_pitch if pull_t > 0.005 else 0.0
+        media_ry = inspect_yaw if pull_t > 0.005 else 0.0
         scroll_k = int(round(self._back_scroll)) if selected else 0
         gl_key = (
             base_w,
             base_h,
             out_w,
             out_h,
-            round(rx, 1),
-            round(ry, 1),
+            round(box_rx, 1),
+            round(box_ry, 1),
             round(open_t, 2),
+            round(pull_t, 2),
+            round(media_rx, 1),
+            round(media_ry, 1),
             light_dir,
             rim_col.name(),
             round(dpr, 2),
@@ -2341,13 +2420,16 @@ class ShelfCanvas(QWidget):
                 out_w,
                 out_h,
                 dpr,
-                rx,
-                ry,
+                box_rx,
+                box_ry,
                 light_dir=light_dir,
                 rim_color=rim_col,
                 open_angle=open_t,
                 game_title=item.game.title,
                 cover_pix=item.pixmap,
+                media_pull=pull_t,
+                media_rx=media_rx,
+                media_ry=media_ry,
             )
             if gl_pix is not None and not gl_pix.isNull():
                 item.gl_cache = gl_pix
