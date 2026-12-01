@@ -221,7 +221,7 @@ def build_cartridge_image(cover_img: QImage, profile: CaseProfile, title: str) -
     )
     w, h = (256, 266) if shape in {"3ds_tab", "nds"} else (256, 320)
     img = QImage(w, h, QImage.Format_RGBA8888)
-    img.fill(Qt.transparent)
+    img.fill(QColor(shell_hex))
 
     custom = _load_custom_media_template(key)
     p = QPainter(img)
@@ -569,7 +569,7 @@ def build_cartridge_back_image(profile: CaseProfile) -> QImage:
     )
     w, h = (256, 266) if shape in {"3ds_tab", "nds"} else (256, 320)
     img = QImage(w, h, QImage.Format_RGBA8888)
-    img.fill(Qt.transparent)
+    img.fill(QColor(shell_hex))
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing, True)
 

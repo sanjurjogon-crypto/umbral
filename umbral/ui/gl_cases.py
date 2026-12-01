@@ -76,7 +76,7 @@ varying vec3 vNormal;
 varying vec2 vTex;
 void main() {
     vec4 tex = texture2D(uTex, vTex);
-    if (tex.a < 0.05) discard;
+    if (tex.a < 0.5) discard;
     vec3 N = normalize(vNormal);
     vec3 L = normalize(uLightDir);
     vec3 V = normalize(vec3(0.0, 0.06, 1.0));
@@ -546,33 +546,63 @@ def _build_disc_edge_mesh(
     return np.array(verts, dtype=np.float32)
 
 
+def _cartridge_pts_2d(shape: str) -> tuple[float, float, list[tuple[float, float]]]:
+    tw = 256.0
+    th = 266.0 if shape in {"3ds_tab", "nds"} else 320.0
+    if shape == "3ds_tab":
+        pts = [
+            (16.0, 12.0), (240.0, 12.0), (240.0, 62.0), (224.0, 70.0),
+            (224.0, th - 22.0), (210.0, th - 10.0), (30.0, th - 10.0), (16.0, th - 22.0),
+        ]
+    elif shape == "gb":
+        pts = [
+            (16.0, 16.0), (204.0, 16.0), (204.0, 48.0), (240.0, 48.0),
+            (240.0, th - 16.0), (16.0, th - 16.0),
+        ]
+    else:
+        pts = [
+            (20.0, 12.0), (236.0, 12.0), (242.0, 18.0), (242.0, th - 18.0),
+            (236.0, th - 12.0), (20.0, th - 12.0), (14.0, th - 18.0), (14.0, 18.0),
+        ]
+    return tw, th, pts
+
+
+def _build_cartridge_cap_mesh(
+    w: float, h: float, z: float, shape: str, facing: float = 1.0
+) -> np.ndarray:
+    """Build a watertight polygon cap mesh matching the exact cartridge silhouette."""
+    tw, th, pts_2d = _cartridge_pts_2d(shape)
+    nz = 1.0 if facing >= 0.0 else -1.0
+    pts = [(((px / tw) - 0.5) * w, (0.5 - (py / th)) * h, px / tw, py / th) for px, py in pts_2d]
+    verts: list[tuple[float, ...]] = []
+    n = len(pts)
+    for i in range(n):
+        x0, y0, u0, v0 = pts[i]
+        x1, y1, u1, v1 = pts[(i + 1) % n]
+        if nz > 0.0:
+            # pts_2d is clockwise in Y-down (CCW? No: Y-down CW becomes Y-up CCW? Let's check!)
+            # (16,12)->(240,12) is +x; (240,12)->(240,62) is -y in Y-up => CW in Y-up!
+            # So (0,0) -> p1 -> p0 is CCW (+z normal)!
+            verts.extend([
+                (0.0, 0.0, z, 0.0, 0.0, nz, 0.5, 0.5),
+                (x1, y1, z, 0.0, 0.0, nz, u1, v1),
+                (x0, y0, z, 0.0, 0.0, nz, u0, v0),
+            ])
+        else:
+            verts.extend([
+                (0.0, 0.0, z, 0.0, 0.0, nz, 0.5, 0.5),
+                (x0, y0, z, 0.0, 0.0, nz, u0, v0),
+                (x1, y1, z, 0.0, 0.0, nz, u1, v1),
+            ])
+    return np.array(verts, dtype=np.float32)
+
+
 def _build_cartridge_side_walls(
     w: float, h: float, z_front: float, z_back: float, shape: str
 ) -> np.ndarray:
     """Extrude solid 3D plastic side walls matching the cartridge silhouette."""
-    tw = 256.0
-    th = 266.0 if shape in {"3ds_tab", "nds"} else 320.0
-
-    def to_3d(px: float, py: float) -> tuple[float, float]:
-        return ((px / tw - 0.5) * w, (0.5 - py / th) * h)
-
-    if shape == "3ds_tab":
-        pts_2d = [
-            (16, 12), (240, 12), (240, 62), (224, 70),
-            (224, th - 22), (210, th - 10), (30, th - 10), (16, th - 22),
-        ]
-    elif shape == "gb":
-        pts_2d = [
-            (16, 16), (204, 16), (204, 48), (240, 48),
-            (240, th - 16), (16, th - 16),
-        ]
-    else:
-        pts_2d = [
-            (20, 12), (236, 12), (242, 18), (242, th - 18),
-            (236, th - 12), (20, th - 12), (14, th - 18), (14, 18),
-        ]
-
-    pts = [to_3d(x, y) for x, y in pts_2d]
+    tw, th, pts_2d = _cartridge_pts_2d(shape)
+    pts = [(((px / tw) - 0.5) * w, (0.5 - (py / th)) * h) for px, py in pts_2d]
     verts: list[tuple[float, ...]] = []
     n = len(pts)
     for i in range(n):
@@ -854,11 +884,11 @@ class Case3DRenderer:
                 cart_mvp = proj @ cart_m
                 cart_nmat = cart_m[:3, :3]
                 cw_cb, ch_cb = box_w * 0.64 * c_scale, box_h * 0.56 * c_scale
-                self._draw_part(gl, _build_flat_quad(cw_cb, ch_cb, c_zf, facing=1.0), cart_img, cart_mvp, cart_nmat)
+                self._draw_part(gl, _build_cartridge_cap_mesh(cw_cb, ch_cb, c_zf, c_shape, facing=1.0), cart_img, cart_mvp, cart_nmat)
                 self._draw_part(gl, _build_cartridge_side_walls(cw_cb, ch_cb, c_zf, c_zb, c_shape), _solid_rgba_image(c_hex), cart_mvp, cart_nmat)
                 if pull_t > 0.05:
                     cart_back_img = build_cartridge_back_image(profile)
-                    self._draw_part(gl, _build_flat_quad(cw_cb, ch_cb, c_zb, facing=-1.0), cart_back_img, cart_mvp, cart_nmat)
+                    self._draw_part(gl, _build_cartridge_cap_mesh(cw_cb, ch_cb, c_zb, c_shape, facing=-1.0), cart_back_img, cart_mvp, cart_nmat)
 
                 # Hinged top flap rotating around (0, +hh, -hd)
                 flap_deg = -105.0 * open_t
@@ -917,11 +947,11 @@ class Case3DRenderer:
                     cart_nmat = cart_m[:3, :3]
                     cw_s, ch_s = cw_3d * m_scale, ch_3d * m_scale
                     cart_img = build_cartridge_image(raw_cover_img, profile, game_title)
-                    self._draw_part(gl, _build_flat_quad(cw_s, ch_s, m_zf, facing=1.0), cart_img, cart_mvp, cart_nmat)
+                    self._draw_part(gl, _build_cartridge_cap_mesh(cw_s, ch_s, m_zf, c_shape, facing=1.0), cart_img, cart_mvp, cart_nmat)
                     self._draw_part(gl, _build_cartridge_side_walls(cw_s, ch_s, m_zf, m_zb, c_shape), _solid_rgba_image(c_hex), cart_mvp, cart_nmat)
                     if pull_t > 0.05:
                         cart_back_img = build_cartridge_back_image(profile)
-                        self._draw_part(gl, _build_flat_quad(cw_s, ch_s, m_zb, facing=-1.0), cart_back_img, cart_mvp, cart_nmat)
+                        self._draw_part(gl, _build_cartridge_cap_mesh(cw_s, ch_s, m_zb, c_shape, facing=-1.0), cart_back_img, cart_mvp, cart_nmat)
                 else:
                     if pull_t > 0.005:
                         media_m = (
