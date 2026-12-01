@@ -800,11 +800,11 @@ class Case3DRenderer:
             shift_x, shift_y = 0.0, 0.0
             if open_t > 0.005:
                 if profile.shell_kind == "cardboard":
-                    cam_z *= 1.0 + 0.30 * open_t + 0.08 * pull_t
+                    cam_z *= 1.0 + 0.30 * open_t + 0.14 * pull_t
                     shift_y = -0.11 * open_t
                 else:
-                    cam_z *= 1.0 + 0.42 * open_t + 0.08 * pull_t
-                    shift_x = box_w * 0.34 * open_t * (1.0 - 0.55 * pull_t)
+                    cam_z *= 1.0 + 0.42 * open_t + 0.16 * pull_t
+                    shift_x = box_w * 0.34 * open_t
 
             model = (
                 _mat4_translate(shift_x, shift_y, -cam_z)
