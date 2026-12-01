@@ -2369,8 +2369,8 @@ class ShelfCanvas(QWidget):
         rim_col = item.dominant if self._halo_enabled else QColor(active_style().accent)
         open_t = self._case_open if selected else 0.0
         pull_t = self._media_pull if (selected and open_t > 0.005) else 0.0
-        box_rx = rx * (1.0 - pull_t)
-        box_ry = ry * (1.0 - pull_t) - 8.0 * pull_t
+        box_rx = rx * (1.0 - pull_t) + 5.0 * pull_t
+        box_ry = ry * (1.0 - pull_t) - 18.0 * pull_t
         media_rx = inspect_pitch if pull_t > 0.005 else 0.0
         media_ry = inspect_yaw if pull_t > 0.005 else 0.0
         scroll_k = int(round(self._back_scroll)) if selected else 0
