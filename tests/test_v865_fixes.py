@@ -379,7 +379,21 @@ def test_open_case_3d_media_and_shelf_toggle() -> None:
     canvas.set_back_zoom(False)
     assert canvas.is_case_open() is False
 
-    from umbral.ui.media_templates import build_cartridge_back_image, build_disc_back_image
+    from umbral.ui.gl_cases import _build_cartridge_side_walls, _build_disc_edge_mesh
+    from umbral.ui.media_templates import (
+        build_cartridge_back_image,
+        build_disc_back_image,
+        cartridge_box_layout,
+        media_depth_for_profile,
+    )
+
+    assert media_depth_for_profile("ps2") < media_depth_for_profile("switch2") < media_depth_for_profile("3ds") < media_depth_for_profile("n64")
+    sw_w, sw_h, _ = cartridge_box_layout("switch2", 0.62, 1.0)
+    assert sw_h > sw_w * 1.35
+    ds_w, ds_h, _ = cartridge_box_layout("3ds", 0.91, 1.0)
+    assert abs(ds_h - ds_w) < 0.03
+    assert _build_disc_edge_mesh(0.35, 0.06, 0.005, -0.005).shape[1] == 8
+    assert _build_cartridge_side_walls(0.3, 0.3, 0.015, -0.015, "3ds_tab").shape[1] == 8
 
     ps1_back = build_disc_back_image(CASE_PROFILES["ps1"])
     ps3_back = build_disc_back_image(CASE_PROFILES["ps3"])
