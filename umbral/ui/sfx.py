@@ -77,6 +77,23 @@ def _build_sound(kind: str) -> bytes:
             rustle = math.sin(2.0 * math.pi * (160.0 + 90.0 * math.sin(t * 95.0)) * t)
             samples.append(0.11 * env * rustle)
         return _render_wav(samples, sr)
+    if kind == "eject_media":
+        n = int(sr * 0.13)
+        samples = []
+        for i in range(n):
+            t = i / sr
+            pop = math.exp(-t * 110.0) * math.sin(2.0 * math.pi * 880.0 * t)
+            glide = math.sin(math.pi * (i / max(1, n))) ** 1.3 * math.sin(2.0 * math.pi * (320.0 + 280.0 * (i / max(1, n))) * t)
+            samples.append(0.09 * pop + 0.08 * glide)
+        return _render_wav(samples, sr)
+    if kind == "insert_media":
+        n = int(sr * 0.09)
+        samples = []
+        for i in range(n):
+            t = i / sr
+            snap = math.exp(-t * 145.0) * math.sin(2.0 * math.pi * 1240.0 * t)
+            samples.append(0.11 * snap)
+        return _render_wav(samples, sr)
     if kind == "launch":
         n = int(sr * 0.19)
         samples = []

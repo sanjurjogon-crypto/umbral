@@ -378,4 +378,25 @@ def test_open_case_3d_media_and_shelf_toggle() -> None:
     assert canvas.is_back_zoomed() is True
     canvas.set_back_zoom(False)
     assert canvas.is_case_open() is False
+
+    from umbral.ui.media_templates import build_cartridge_back_image, build_disc_back_image
+
+    ps1_back = build_disc_back_image(CASE_PROFILES["ps1"])
+    ps3_back = build_disc_back_image(CASE_PROFILES["ps3"])
+    assert not ps1_back.isNull() and not ps3_back.isNull()
+    assert ps1_back.pixelColor(128, 45).lightness() < 40
+    assert not build_cartridge_back_image(CASE_PROFILES["3ds"]).isNull()
+    assert not build_cartridge_back_image(CASE_PROFILES["amiga"]).isNull()
+    assert _build_disc_mesh(0.35, 0.06, 0.0, facing=-1.0).shape[1] == 8
+    assert len(_build_sound("eject_media")) > 44
+    assert len(_build_sound("insert_media")) > 44
+
+    canvas.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_E, Qt.NoModifier))
+    assert canvas.is_media_pulled() is True
+    assert canvas.is_case_open() is True
+    canvas.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+    assert canvas.is_media_pulled() is False
+    assert canvas.is_case_open() is True
+    canvas.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+    assert canvas.is_case_open() is False
     canvas.deleteLater()

@@ -35,7 +35,9 @@ from PySide6.QtOpenGL import (
 
 from .cases import CaseProfile, load_case_overlay, load_spine_texture
 from .media_templates import (
+    build_cartridge_back_image,
     build_cartridge_image,
+    build_disc_back_image,
     build_disc_image,
     build_interior_lid_image,
     build_tray_image,
@@ -65,6 +67,7 @@ uniform sampler2D uTex;
 uniform float uShininess;
 uniform float uSpecStrength;
 uniform float uFresnelStrength;
+uniform float uIridescence;
 uniform vec3 uLightDir;
 uniform vec3 uRimColor;
 varying vec3 vNormal;
@@ -86,9 +89,19 @@ void main() {
     float fresnel = (fbase > 0.0 ? pow(fbase, 3.0) : 0.0) * uFresnelStrength;
     float rim = (fbase > 0.0 ? pow(fbase, 2.4) : 0.0) * (0.14 + 0.16 * max(dot(N, L), 0.0));
 
+    vec3 irid = vec3(0.0);
+    if (uIridescence > 0.01) {
+        vec2 dv = vTex - vec2(0.5);
+        float ang = atan(dv.y, dv.x);
+        float phase = ang * 2.0 + dot(N, L) * 3.2 + dot(dv, L.xy) * 4.5;
+        vec3 rainbow = 0.5 + 0.5 * cos(phase + vec3(0.0, 2.094, 4.188));
+        irid = rainbow * uIridescence * (0.35 + 0.65 * abs(ndoth));
+    }
+
     vec3 color = tex.rgb * (ambient + 0.44 * diff + bounce)
         + vec3(1.0, 0.98, 0.95) * (spec + fresnel)
-        + uRimColor * rim;
+        + uRimColor * rim
+        + irid;
     gl_FragColor = vec4(clamp(color, 0.0, 1.0), tex.a);
 }
 """
@@ -455,8 +468,11 @@ def _build_simple_box(w: float, h: float, d: float) -> np.ndarray:
     return np.array(verts, dtype=np.float32)
 
 
-def _build_disc_mesh(outer_r: float, inner_r: float, z: float, segments: int = 44) -> np.ndarray:
+def _build_disc_mesh(
+    outer_r: float, inner_r: float, z: float, segments: int = 44, facing: float = 1.0
+) -> np.ndarray:
     verts: list[tuple[float, ...]] = []
+    nz = 1.0 if facing >= 0.0 else -1.0
     for i in range(segments):
         a0 = (i / segments) * math.tau
         a1 = ((i + 1) / segments) * math.tau
@@ -474,14 +490,24 @@ def _build_disc_mesh(outer_r: float, inner_r: float, z: float, segments: int = 4
         iu0, iv0 = 0.5 + ir_ratio * c0, 0.5 - ir_ratio * s0
         iu1, iv1 = 0.5 + ir_ratio * c1, 0.5 - ir_ratio * s1
 
-        verts.extend([
-            (ix0, iy0, z, 0.0, 0.0, 1.0, iu0, iv0),
-            (ox0, oy0, z, 0.0, 0.0, 1.0, ou0, ov0),
-            (ox1, oy1, z, 0.0, 0.0, 1.0, ou1, ov1),
-            (ix0, iy0, z, 0.0, 0.0, 1.0, iu0, iv0),
-            (ox1, oy1, z, 0.0, 0.0, 1.0, ou1, ov1),
-            (ix1, iy1, z, 0.0, 0.0, 1.0, iu1, iv1),
-        ])
+        if nz > 0.0:
+            verts.extend([
+                (ix0, iy0, z, 0.0, 0.0, nz, iu0, iv0),
+                (ox0, oy0, z, 0.0, 0.0, nz, ou0, ov0),
+                (ox1, oy1, z, 0.0, 0.0, nz, ou1, ov1),
+                (ix0, iy0, z, 0.0, 0.0, nz, iu0, iv0),
+                (ox1, oy1, z, 0.0, 0.0, nz, ou1, ov1),
+                (ix1, iy1, z, 0.0, 0.0, nz, iu1, iv1),
+            ])
+        else:
+            verts.extend([
+                (ix0, iy0, z, 0.0, 0.0, nz, iu0, iv0),
+                (ox1, oy1, z, 0.0, 0.0, nz, ou1, ov1),
+                (ox0, oy0, z, 0.0, 0.0, nz, ou0, ov0),
+                (ix0, iy0, z, 0.0, 0.0, nz, iu0, iv0),
+                (ix1, iy1, z, 0.0, 0.0, nz, iu1, iv1),
+                (ox1, oy1, z, 0.0, 0.0, nz, ou1, ov1),
+            ])
     return np.array(verts, dtype=np.float32)
 
 
@@ -599,6 +625,9 @@ class Case3DRenderer:
         open_angle: float = 0.0,
         game_title: str = "",
         cover_pix: Optional[QPixmap] = None,
+        media_pull: float = 0.0,
+        media_rx: float = 0.0,
+        media_ry: float = 0.0,
     ) -> Optional[QPixmap]:
         if not self._ensure_gl() or self._ctx is None or self._surf is None or self._prog is None:
             return None
@@ -649,6 +678,7 @@ class Case3DRenderer:
                 else 0.032
             )
             open_t = max(0.0, min(1.0, float(open_angle)))
+            pull_t = max(0.0, min(1.0, float(media_pull))) if open_t > 0.005 else 0.0
 
             fov_deg = 26.0
             proj = _mat4_perspective(fov_deg, pw / max(1, ph), 0.1, 30.0)
@@ -659,11 +689,11 @@ class Case3DRenderer:
             shift_x, shift_y = 0.0, 0.0
             if open_t > 0.005:
                 if profile.shell_kind == "cardboard":
-                    cam_z *= 1.0 + 0.30 * open_t
+                    cam_z *= 1.0 + 0.30 * open_t + 0.08 * pull_t
                     shift_y = -0.11 * open_t
                 else:
-                    cam_z *= 1.0 + 0.42 * open_t
-                    shift_x = box_w * 0.34 * open_t
+                    cam_z *= 1.0 + 0.42 * open_t + 0.08 * pull_t
+                    shift_x = box_w * 0.34 * open_t * (1.0 - 0.55 * pull_t)
 
             model = (
                 _mat4_translate(shift_x, shift_y, -cam_z)
@@ -680,6 +710,7 @@ class Case3DRenderer:
             self._prog.setUniformValue(self._prog.uniformLocation("uShininess"), shininess)
             self._prog.setUniformValue(self._prog.uniformLocation("uSpecStrength"), spec_strength)
             self._prog.setUniformValue(self._prog.uniformLocation("uFresnelStrength"), fresnel_strength)
+            self._prog.setUniformValue(self._prog.uniformLocation("uIridescence"), 0.0)
             self._prog.setUniformValue(
                 "uLightDir", float(lx / norm_l), float(ly / norm_l), float(lz / norm_l)
             )
@@ -724,20 +755,34 @@ class Case3DRenderer:
                     cavity_m[:3, :3],
                 )
 
-                # Emerging 3D cartridge from top opening
+                # Emerging 3D cartridge from top opening (or pulled forward for 360 inspection)
                 cart_img = build_cartridge_image(raw_cover_img, profile, game_title)
+                rest_y = box_h * 0.24 + 0.36 * open_t
+                cy = rest_y * (1.0 - pull_t) + 0.06 * pull_t
+                cz = 0.01 * (1.0 - pull_t) + 0.42 * pull_t
+                c_scale = 1.0 + 0.35 * pull_t
                 cart_m = (
-                    model
-                    @ _mat4_translate(0.0, box_h * 0.24 + 0.36 * open_t, 0.01)
-                    @ _mat4_rotate_x(-8.0 * open_t)
+                    _mat4_translate(0.0, 0.0, -cam_z)
+                    @ _mat4_translate(shift_x * (1.0 - pull_t), shift_y * (1.0 - pull_t) + cy, cz)
+                    @ _mat4_rotate_x(rx * (1.0 - pull_t) - 8.0 * open_t * (1.0 - pull_t) + media_rx * pull_t)
+                    @ _mat4_rotate_y(ry * (1.0 - pull_t) + media_ry * pull_t)
                 )
                 self._draw_part(
                     gl,
-                    _build_flat_quad(box_w * 0.64, box_h * 0.56, 0.016, facing=1.0),
+                    _build_flat_quad(box_w * 0.64 * c_scale, box_h * 0.56 * c_scale, 0.016, facing=1.0),
                     cart_img,
                     proj @ cart_m,
                     cart_m[:3, :3],
                 )
+                if pull_t > 0.05:
+                    cart_back_img = build_cartridge_back_image(profile)
+                    self._draw_part(
+                        gl,
+                        _build_flat_quad(box_w * 0.64 * c_scale, box_h * 0.56 * c_scale, 0.012, facing=-1.0),
+                        cart_back_img,
+                        proj @ cart_m,
+                        cart_m[:3, :3],
+                    )
 
                 # Hinged top flap rotating around (0, +hh, -hd)
                 flap_deg = -105.0 * open_t
@@ -770,52 +815,100 @@ class Case3DRenderer:
                 for face_name, verts in tray_mesh.items():
                     self._draw_part(gl, verts, tray_tex[face_name], tray_mvp, tray_nmat)
 
-                # Physical media inside the right tray (uses raw cover art)
+                # Physical media inside the right tray or extracted forward for 360 inspection
                 media_kind = media_kind_for_profile(profile.key)
-                media_m = model @ _mat4_translate(0.0, 0.0, tray_z + tray_d * 0.5 + 0.008)
-                media_mvp = proj @ media_m
-                media_nmat = media_m[:3, :3]
+                rest_z = tray_z + tray_d * 0.5 + 0.008
+                m_scale = 1.0 + 0.35 * pull_t
                 if media_kind == "cartridge":
                     cw_3d, ch_3d, y_off_3d = cartridge_box_layout(profile.key, box_w, box_h)
-                    cart_m = model @ _mat4_translate(0.0, y_off_3d, tray_z + tray_d * 0.5 + 0.008)
+                    if pull_t > 0.005:
+                        cart_m = (
+                            _mat4_translate(0.0, 0.0, -cam_z)
+                            @ _mat4_translate(
+                                shift_x * (1.0 - pull_t),
+                                (shift_y + y_off_3d) * (1.0 - pull_t),
+                                rest_z * (1.0 - pull_t) + 0.42 * pull_t,
+                            )
+                            @ _mat4_rotate_x(rx * (1.0 - pull_t) + media_rx * pull_t)
+                            @ _mat4_rotate_y(ry * (1.0 - pull_t) + media_ry * pull_t)
+                        )
+                    else:
+                        cart_m = model @ _mat4_translate(0.0, y_off_3d, rest_z)
                     cart_img = build_cartridge_image(raw_cover_img, profile, game_title)
                     self._draw_part(
                         gl,
-                        _build_flat_quad(cw_3d, ch_3d, 0.004, facing=1.0),
+                        _build_flat_quad(cw_3d * m_scale, ch_3d * m_scale, 0.004, facing=1.0),
                         cart_img,
                         proj @ cart_m,
                         cart_m[:3, :3],
                     )
+                    if pull_t > 0.05:
+                        cart_back_img = build_cartridge_back_image(profile)
+                        self._draw_part(
+                            gl,
+                            _build_flat_quad(cw_3d * m_scale, ch_3d * m_scale, 0.001, facing=-1.0),
+                            cart_back_img,
+                            proj @ cart_m,
+                            cart_m[:3, :3],
+                        )
                 else:
+                    if pull_t > 0.005:
+                        media_m = (
+                            _mat4_translate(0.0, 0.0, -cam_z)
+                            @ _mat4_translate(
+                                shift_x * (1.0 - pull_t),
+                                shift_y * (1.0 - pull_t),
+                                rest_z * (1.0 - pull_t) + 0.42 * pull_t,
+                            )
+                            @ _mat4_rotate_x(rx * (1.0 - pull_t) + media_rx * pull_t)
+                            @ _mat4_rotate_y(ry * (1.0 - pull_t) + media_ry * pull_t)
+                        )
+                    else:
+                        media_m = model @ _mat4_translate(0.0, 0.0, rest_z)
+                    media_mvp = proj @ media_m
+                    media_nmat = media_m[:3, :3]
                     is_umd = media_kind == "umd"
                     is_mini = (profile.key or "").strip().lower() == "gamecube"
                     if is_umd:
                         umd_shell = _solid_rgba_image("#e2e8f0", alpha=225)
                         self._draw_part(
                             gl,
-                            _build_simple_box(box_w * 0.54, box_w * 0.54, 0.012),
+                            _build_simple_box(box_w * 0.54 * m_scale, box_w * 0.54 * m_scale, 0.012),
                             umd_shell,
                             media_mvp,
                             media_nmat,
                         )
-                    disc_r = min(box_w, box_h) * (0.24 if is_umd else (0.27 if is_mini else 0.39))
+                    disc_r = min(box_w, box_h) * (0.24 if is_umd else (0.27 if is_mini else 0.39)) * m_scale
                     hole_r = disc_r * 0.16
                     disc_img = build_disc_image(raw_cover_img, profile, game_title)
+                    self._prog.setUniformValue(self._prog.uniformLocation("uIridescence"), 0.16)
                     self._draw_part(
                         gl,
-                        _build_disc_mesh(disc_r, hole_r, 0.008 if is_umd else 0.004),
+                        _build_disc_mesh(disc_r, hole_r, 0.008 if is_umd else 0.004, facing=1.0),
                         disc_img,
                         media_mvp,
                         media_nmat,
                     )
-                    # Raised center spindle hub
-                    self._draw_part(
-                        gl,
-                        _build_disc_mesh(hole_r * 0.95, 0.004, 0.011 if is_umd else 0.008, segments=24),
-                        _solid_rgba_image("#1e293b"),
-                        media_mvp,
-                        media_nmat,
-                    )
+                    if pull_t > 0.05 and not is_umd:
+                        disc_back_img = build_disc_back_image(profile)
+                        self._prog.setUniformValue(self._prog.uniformLocation("uIridescence"), 0.55)
+                        self._draw_part(
+                            gl,
+                            _build_disc_mesh(disc_r, hole_r, 0.001, facing=-1.0),
+                            disc_back_img,
+                            media_mvp,
+                            media_nmat,
+                        )
+                    self._prog.setUniformValue(self._prog.uniformLocation("uIridescence"), 0.0)
+                    # Raised center spindle hub (only when seated in tray)
+                    if pull_t < 0.2:
+                        self._draw_part(
+                            gl,
+                            _build_disc_mesh(hole_r * 0.95, 0.004, 0.011 if is_umd else 0.008, segments=24),
+                            _solid_rgba_image("#1e293b"),
+                            media_mvp,
+                            media_nmat,
+                        )
 
                 # Hinged front lid rotating around spine (-box_w * 0.5, 0, 0) — 100% opaque
                 lid_deg = -115.0 * open_t

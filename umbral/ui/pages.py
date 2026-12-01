@@ -413,6 +413,7 @@ class LibraryPage(QWidget):
         self.canvas.flipped_changed.connect(self._on_flipped_changed)
         self.canvas.back_zoom_changed.connect(self._on_back_zoom_changed)
         self.canvas.case_open_changed.connect(self._on_case_open_changed)
+        self.canvas.media_pulled_changed.connect(self._on_media_pulled_changed)
 
         self.grid_scroll = QScrollArea(self)
         self.grid_scroll.setWidgetResizable(True)
@@ -480,6 +481,14 @@ class LibraryPage(QWidget):
         self.open_case_button.clicked.connect(self.canvas.toggle_case_open)
         self.open_case_button.hide()
         self.info_actions.addWidget(self.open_case_button)
+        self.eject_media_button = UmbralButton("Sacar disco/cartucho", icon_name="flip", icon_size=14)
+        self.eject_media_button.setObjectName("ghost")
+        self.eject_media_button.setCursor(Qt.PointingHandCursor)
+        self.eject_media_button.setToolTip("Sacar o guardar disco/cartucho para verlo en 360° (tecla E o clic)")
+        self.eject_media_button.refresh_icon()
+        self.eject_media_button.clicked.connect(self.canvas.toggle_media_pulled)
+        self.eject_media_button.hide()
+        self.info_actions.addWidget(self.eject_media_button)
         self.fav_button = UmbralButton("☆ Favorito")
         self.fav_button.setObjectName("ghost")
         self.fav_button.setCursor(Qt.PointingHandCursor)
@@ -1137,6 +1146,12 @@ class LibraryPage(QWidget):
     def _on_case_open_changed(self, opened: bool) -> None:
         if hasattr(self, "open_case_button"):
             self.open_case_button.setText("Cerrar caja" if opened else "Abrir caja")
+        if hasattr(self, "eject_media_button"):
+            self.eject_media_button.setVisible(bool(opened) and self._view_mode == "shelf" and bool(self.canvas.items))
+
+    def _on_media_pulled_changed(self, pulled: bool) -> None:
+        if hasattr(self, "eject_media_button"):
+            self.eject_media_button.setText("Guardar en caja" if pulled else "Sacar disco/cartucho")
 
     @staticmethod
     def _game_initial(title: str) -> str:

@@ -470,3 +470,132 @@ def build_interior_lid_image(profile: CaseProfile) -> QImage:
     p.drawRoundedRect(frame_rect, 8, 8)
     p.end()
     return img.convertToFormat(QImage.Format_RGBA8888)
+
+
+def build_disc_back_image(profile: CaseProfile) -> QImage:
+    """Render the authentic data-side underside of a disc (PS1 black, PS3 violet, DVD silver)."""
+    key = (profile.key or "").strip().lower()
+    is_umd = key == "psp"
+    is_mini = key == "gamecube"
+    is_black = key == "ps1"
+    is_blu = key in {"ps3", "wiiu"}
+
+    size = 256
+    img = QImage(size, size, QImage.Format_RGBA8888)
+    img.fill(Qt.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing, True)
+
+    cx = cy = size * 0.5
+    outer_r = size * 0.48
+    hole_r = size * (0.085 if is_umd else (0.105 if is_mini else 0.074))
+    hub_r = size * (0.165 if is_umd else (0.215 if is_mini else 0.155))
+
+    disc_path = QPainterPath()
+    disc_path.addEllipse(QRectF(cx - outer_r, cy - outer_r, outer_r * 2.0, outer_r * 2.0))
+    hole_path = QPainterPath()
+    hole_path.addEllipse(QRectF(cx - hole_r, cy - hole_r, hole_r * 2.0, hole_r * 2.0))
+    ring_path = disc_path.subtracted(hole_path)
+
+    p.save()
+    p.setClipPath(ring_path)
+    grad = QRadialGradient(cx, cy, outer_r)
+    if is_black:
+        grad.setColorAt(0.0, QColor("#07090e"))
+        grad.setColorAt(0.7, QColor("#11141c"))
+        grad.setColorAt(1.0, QColor("#050609"))
+    elif is_blu:
+        grad.setColorAt(0.0, QColor("#64748b"))
+        grad.setColorAt(0.6, QColor("#4c568a"))
+        grad.setColorAt(1.0, QColor("#818cf8"))
+    else:
+        grad.setColorAt(0.0, QColor("#e2e8f0"))
+        grad.setColorAt(0.55, QColor("#94a3b8"))
+        grad.setColorAt(1.0, QColor("#cbd5e1"))
+    p.fillRect(0, 0, size, size, grad)
+
+    # Subtle data-track & inner mastering ring
+    p.setPen(QPen(QColor(255, 255, 255, 45 if is_black else 85), 1.5))
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(QRectF(cx - hub_r * 1.18, cy - hub_r * 1.18, hub_r * 2.36, hub_r * 2.36))
+    p.restore()
+
+    # Clear polycarbonate clamping ring
+    p.setPen(QPen(QColor(200, 215, 235, 130), 1.5))
+    p.setBrush(QColor(226, 232, 240, 85 if not is_black else 45))
+    p.drawEllipse(QRectF(cx - hub_r, cy - hub_r, hub_r * 2.0, hub_r * 2.0))
+
+    p.setCompositionMode(QPainter.CompositionMode_Clear)
+    p.setBrush(Qt.black)
+    p.setPen(Qt.NoPen)
+    p.drawEllipse(QRectF(cx - hole_r, cy - hole_r, hole_r * 2.0, hole_r * 2.0))
+    p.end()
+    return img.convertToFormat(QImage.Format_RGBA8888)
+
+
+def build_cartridge_back_image(profile: CaseProfile) -> QImage:
+    """Render the authentic rear shell of a cartridge with gold contact pins or floppy hub."""
+    key = (profile.key or "").strip().lower()
+    shell_hex, _, _, _, shape = _CART_SPECS.get(
+        key, ("#2a2f3a", "#111827", "", "", "switch")
+    )
+    w, h = 256, 320
+    img = QImage(w, h, QImage.Format_RGBA8888)
+    img.fill(Qt.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing, True)
+
+    shell = QColor(shell_hex)
+    shell_path = QPainterPath()
+    if shape == "3ds_tab":
+        poly = QPolygonF([
+            QPointF(16, 12), QPointF(240, 12), QPointF(240, 74),
+            QPointF(224, 82), QPointF(224, 294), QPointF(210, 308),
+            QPointF(30, 308), QPointF(16, 294),
+        ])
+        shell_path.addPolygon(poly)
+        shell_path.closeSubpath()
+    elif shape == "gb":
+        poly = QPolygonF([
+            QPointF(16, 16), QPointF(204, 16), QPointF(204, 48),
+            QPointF(240, 48), QPointF(240, 304), QPointF(16, 304),
+        ])
+        shell_path.addPolygon(poly)
+        shell_path.closeSubpath()
+    else:
+        shell_path.addRoundedRect(QRectF(14, 12, w - 28, h - 24), 16, 16)
+
+    p.setPen(QPen(shell.darker(145), 3.0))
+    p.setBrush(shell.darker(108))
+    p.drawPath(shell_path)
+
+    if shape == "floppy":
+        # 3.5" floppy rear metallic hub & shutter
+        p.fillRect(QRectF(64, 14, w - 128, 72), QColor("#cbd5e1"))
+        p.setPen(QPen(QColor("#64748b"), 2.0))
+        p.setBrush(QColor("#94a3b8"))
+        p.drawEllipse(QRectF(w * 0.5 - 36, h * 0.52 - 36, 72, 72))
+        p.fillRect(QRectF(w * 0.5 - 8, h * 0.52 - 8, 16, 16), QColor("#334155"))
+    else:
+        # Molded rear grip recess & embossed serial area
+        p.setPen(QPen(shell.darker(135), 2.0))
+        p.setBrush(shell.darker(118))
+        p.drawRoundedRect(QRectF(42, 42, w - 84, 118), 8, 8)
+        # Screw recess
+        p.setBrush(shell.darker(155))
+        p.drawEllipse(QRectF(w * 0.5 - 7, 178, 14, 14))
+        # Bottom gold contact pins inside recessed slot
+        slot_rect = QRectF(38, h - 86, w - 76, 56)
+        p.setPen(QPen(shell.darker(160), 2.0))
+        p.setBrush(QColor("#0f172a"))
+        p.drawRoundedRect(slot_rect, 6, 6)
+        pin_count = 10
+        pin_w = (slot_rect.width() - 24) / pin_count
+        for i in range(pin_count):
+            px = slot_rect.left() + 12 + i * pin_w + 2
+            p.fillRect(
+                QRectF(px, slot_rect.top() + 8, max(4.0, pin_w - 4), slot_rect.height() - 16),
+                QColor("#eab308"),
+            )
+    p.end()
+    return img.convertToFormat(QImage.Format_RGBA8888)
