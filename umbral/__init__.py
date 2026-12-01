@@ -1,2 +1,2 @@
-__version__ = "8.75.1"
+__version__ = "8.75.2"
 __app_name__ = "Umbral"
