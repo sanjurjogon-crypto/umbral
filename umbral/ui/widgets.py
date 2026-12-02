@@ -321,11 +321,13 @@ class CoverArt(QWidget):
         *,
         show_pill: bool = True,
         radius: Optional[float] = None,
+        plain_cover: bool = False,
     ) -> None:
         super().__init__(parent)
         self.game = game
         self._show_pill = show_pill
         self._custom_radius = radius
+        self._plain_cover = plain_cover
         self._pixmap: Optional[QPixmap] = None
         self._cached_render: Optional[QPixmap] = None
         self._cached_style_key = ""
@@ -404,7 +406,7 @@ class CoverArt(QWidget):
             path.addRoundedRect(case_frame, radius, radius)
             buf.setClipPath(path)
 
-            if profile.shell_kind == "pc_keepcase":
+            if self._plain_cover or profile.shell_kind == "pc_keepcase":
                 if self._pixmap is not None and not self._pixmap.isNull():
                     self._paint_cover_image(buf, case_frame.toRect(), accent)
                 else:
@@ -578,6 +580,8 @@ class GameCard(QFrame):
         game: Game,
         selected: bool = False,
         parent: Optional[QWidget] = None,
+        *,
+        plain_cover: bool = False,
     ) -> None:
         super().__init__(parent)
         self.game = game
@@ -592,7 +596,7 @@ class GameCard(QFrame):
         body.setContentsMargins(10, 10, 10, 10)
         body.setSpacing(6)
 
-        self.cover = CoverArt(game, 168, 236, show_pill=False, radius=8.0)
+        self.cover = CoverArt(game, 168, 236, show_pill=False, radius=8.0, plain_cover=plain_cover)
         body.addWidget(self.cover, 0, Qt.AlignHCenter)
 
         self.title_label = QLabel(game.title)
@@ -735,6 +739,8 @@ class CardRow(QWidget):
         games: list[Game],
         selected_ids: Optional[set[str]] = None,
         parent: Optional[QWidget] = None,
+        *,
+        plain_cover: bool = False,
     ) -> None:
         super().__init__(parent)
         from PySide6.QtWidgets import QScrollArea
@@ -756,7 +762,7 @@ class CardRow(QWidget):
         row.setSpacing(16)
         sel = selected_ids or set()
         for game in games:
-            card = GameCard(game, selected=(game.id in sel))
+            card = GameCard(game, selected=(game.id in sel), plain_cover=plain_cover)
             card.play_requested.connect(self.play_requested)
             card.details_requested.connect(self.details_requested)
             card.context_requested.connect(self.context_requested)

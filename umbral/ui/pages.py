@@ -378,7 +378,7 @@ class HomePage(QWidget):
         return games[0]
 
     def _add_row(self, title: str, games: list[Game]) -> None:
-        row = CardRow(title, games, selected_ids=self._selected_ids)
+        row = CardRow(title, games, selected_ids=self._selected_ids, plain_cover=True)
         row.play_requested.connect(self.play_requested)
         row.details_requested.connect(self.details_requested)
         row.context_requested.connect(self.context_requested)

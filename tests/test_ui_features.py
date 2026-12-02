@@ -1092,19 +1092,20 @@ def test_collections_tags_advanced_filters_flip_manual_and_fullscreen(
     assert not back_pix.isNull()
     assert not win.library.manual_button.isHidden()
 
-    # Fullscreen couch mode & gamepad actions
+    # Fullscreen couch mode & gamepad actions (sidebar & topbar remain visible)
     win.toggle_fullscreen_mode()
     assert win._fullscreen_mode is True
-    assert not win.topbar.isVisible()
-    assert not win.sidebar.isVisible()
+    assert not win.topbar.isHidden()
+    assert not win.sidebar.isHidden()
     assert not win._gamepad_bar.isHidden()
 
     win._gamepad_favorite()
     assert g1.favorite is True
     win._gamepad_left()
     assert win.library.canvas.index == 0
+    # L1/R1 steps ±5 in shelf mode
     win._gamepad_cycle_system(1)
-    assert win.library.current_filter() != ""
+    assert win.library.canvas.index == 1
     win._gamepad_back()
     assert win._fullscreen_mode is False
     assert not win.topbar.isHidden()
@@ -1148,7 +1149,7 @@ def test_back_templates_zoom_synopsis_and_backdrop_dialog_safe_close(
     dlg.accept()
     app.processEvents()
 
-    # F key zooms in without flipping; left click flips the focused case without launching
+    # F key zooms in without flipping; left click on selected closed case launches; R flips
     from PySide6.QtGui import QKeyEvent
     from umbral.ui.shelf import ShelfCanvas
     canvas = ShelfCanvas()
@@ -1178,7 +1179,8 @@ def test_back_templates_zoom_synopsis_and_backdrop_dialog_safe_close(
     )
     canvas.mousePressEvent(press_evt)
     canvas.mouseReleaseEvent(rel_evt)
-    assert launched == []
+    assert launched == [g]
+    canvas.toggle_flip()
     assert canvas.is_flipped() is True
     assert canvas.is_back_zoomed() is True
     canvas.keyPressEvent(f_evt)

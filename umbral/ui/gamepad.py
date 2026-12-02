@@ -16,12 +16,15 @@ XINPUT_DPAD_LEFT = 0x0004
 XINPUT_DPAD_RIGHT = 0x0008
 XINPUT_START = 0x0010
 XINPUT_BACK = 0x0020
+XINPUT_LEFT_THUMB = 0x0040
 XINPUT_LEFT_SHOULDER = 0x0100
 XINPUT_RIGHT_SHOULDER = 0x0200
 XINPUT_A = 0x1000
 XINPUT_B = 0x2000
 XINPUT_X = 0x4000
 XINPUT_Y = 0x8000
+XINPUT_L2 = 0x10000
+XINPUT_R2 = 0x20000
 
 STICK_DEADZONE = 9500
 
@@ -237,6 +240,9 @@ class GamepadWatcher(QObject):
     back = Signal()
     flip_requested = Signal()
     zoom_requested = Signal()
+    open_case_requested = Signal()
+    details_requested = Signal()
+    sidebar_requested = Signal()
     favorite_requested = Signal()
     prev_system = Signal()
     next_system = Signal()
@@ -294,7 +300,12 @@ class GamepadWatcher(QObject):
                 rx = g.sThumbRX / 32767.0 if abs(g.sThumbRX) > STICK_DEADZONE else 0.0
                 ry = g.sThumbRY / 32767.0 if abs(g.sThumbRY) > STICK_DEADZONE else 0.0
                 trig = (1.0 if g.bRightTrigger > 110 else 0.0) - (1.0 if g.bLeftTrigger > 110 else 0.0)
-                return int(g.wButtons), int(g.sThumbLX), int(g.sThumbLY), rx, ry, trig, name
+                btns = int(g.wButtons)
+                if g.bLeftTrigger > 110:
+                    btns |= XINPUT_L2
+                if g.bRightTrigger > 110:
+                    btns |= XINPUT_R2
+                return btns, int(g.sThumbLX), int(g.sThumbLY), rx, ry, trig, name
         return None
 
     def _read_winmm(self) -> Optional[tuple[int, int, int, float, float, float, str]]:
@@ -327,8 +338,16 @@ class GamepadWatcher(QObject):
                 mapped |= XINPUT_LEFT_SHOULDER
             if raw_btn & (1 << 5):
                 mapped |= XINPUT_RIGHT_SHOULDER
+            if raw_btn & (1 << 6):
+                mapped |= XINPUT_L2
+            if raw_btn & (1 << 7):
+                mapped |= XINPUT_R2
+            if raw_btn & (1 << 8):
+                mapped |= XINPUT_BACK
             if raw_btn & (1 << 9):
                 mapped |= XINPUT_START
+            if raw_btn & (1 << 10):
+                mapped |= XINPUT_LEFT_THUMB
 
             pov = int(info.dwPOV)
             if pov < 36000:
@@ -399,7 +418,13 @@ class GamepadWatcher(QObject):
         if pressed & XINPUT_Y:
             self.flip_requested.emit()
         if pressed & XINPUT_X:
+            self.open_case_requested.emit()
+        if pressed & XINPUT_L2:
             self.zoom_requested.emit()
+        if pressed & XINPUT_R2:
+            self.details_requested.emit()
+        if pressed & (XINPUT_BACK | XINPUT_LEFT_THUMB):
+            self.sidebar_requested.emit()
         if pressed & XINPUT_LEFT_SHOULDER:
             self.prev_system.emit()
         if pressed & XINPUT_RIGHT_SHOULDER:

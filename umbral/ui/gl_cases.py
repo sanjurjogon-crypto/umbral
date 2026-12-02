@@ -873,8 +873,10 @@ class Case3DRenderer:
                 # Emerging 3D cartridge from top opening (smooth box-local slide before world transform)
                 cart_img = build_cartridge_image(raw_cover_img, profile, game_title)
                 rest_y = box_h * 0.24 + 0.36 * open_t
-                c_scale = 1.0 + 0.35 * pull_t
-                c_depth = media_depth_for_profile(profile.key) * c_scale
+                cw_layout, ch_layout, _ = cartridge_box_layout(profile.key, box_w, box_h)
+                target_cb_scale = max(1.35, min(1.05 / max(0.05, cw_layout), 0.78 / max(0.05, ch_layout)))
+                c_scale = 1.0 + (target_cb_scale - 1.0) * pull_t
+                c_depth = media_depth_for_profile(profile.key) * (1.0 + 0.35 * pull_t)
                 c_zf, c_zb = c_depth * 0.5, -c_depth * 0.5
                 c_shape, c_hex = cartridge_shape_info(profile.key)
                 cart_m = (
@@ -889,7 +891,6 @@ class Case3DRenderer:
                 )
                 cart_mvp = proj @ cart_m
                 cart_nmat = cart_m[:3, :3]
-                cw_layout, ch_layout, _ = cartridge_box_layout(profile.key, box_w, box_h)
                 cw_cb, ch_cb = cw_layout * c_scale, ch_layout * c_scale
                 self._draw_part(gl, _build_cartridge_cap_mesh(cw_cb, ch_cb, c_zf, c_shape, facing=1.0), cart_img, cart_mvp, cart_nmat)
                 self._draw_part(gl, _build_cartridge_side_walls(cw_cb, ch_cb, c_zf, c_zb, c_shape), _solid_rgba_image(c_hex), cart_mvp, cart_nmat)
@@ -931,8 +932,16 @@ class Case3DRenderer:
                 # Physical media inside the right tray or extracted forward for 360 inspection
                 media_kind = media_kind_for_profile(profile.key)
                 lid_d = box_d * 0.46
-                m_scale = 1.0 + 0.35 * pull_t
-                raw_depth = media_depth_for_profile(profile.key) * m_scale
+                is_umd = media_kind == "umd"
+                is_mini = (profile.key or "").strip().lower() == "gamecube"
+                if media_kind == "cartridge":
+                    cw_3d, ch_3d, y_off_3d = cartridge_box_layout(profile.key, box_w, box_h)
+                    target_scale = max(1.35, min(1.05 / max(0.05, cw_3d), 0.78 / max(0.05, ch_3d)))
+                else:
+                    base_r = min(box_w, box_h) * (0.24 if is_umd else (0.27 if is_mini else 0.39))
+                    target_scale = (min(box_w, box_h) * 0.39 * 1.35) / max(0.05, base_r)
+                m_scale = 1.0 + (target_scale - 1.0) * pull_t
+                raw_depth = media_depth_for_profile(profile.key) * (1.0 + 0.35 * pull_t)
                 tray_front = tray_z + tray_d * 0.5
                 tray_back = tray_z - tray_d * 0.5
                 if media_kind == "cartridge":
@@ -983,8 +992,6 @@ class Case3DRenderer:
                     )
                     media_mvp = proj @ media_m
                     media_nmat = media_m[:3, :3]
-                    is_umd = media_kind == "umd"
-                    is_mini = (profile.key or "").strip().lower() == "gamecube"
                     disc_r = min(box_w, box_h) * (0.24 if is_umd else (0.27 if is_mini else 0.39)) * m_scale
                     hole_r = disc_r * 0.16
                     disc_zf = m_zf - 0.002 if is_umd else m_zf

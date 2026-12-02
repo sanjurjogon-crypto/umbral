@@ -1224,29 +1224,12 @@ class ShelfCanvas(QWidget):
                 self._hover_anim.setStartValue(self._hover_lift)
                 self._hover_anim.setEndValue(lift)
                 self._hover_anim.start()
-        if is_reduced_motion():
-            self._tilt_target_x = 0.0
-            self._tilt_target_y = 0.0
-            self._tilt_x = 0.0
-            self._tilt_y = 0.0
-            if self._tilt_timer.isActive():
-                self._tilt_timer.stop()
-        else:
-            if position == self.index and position >= 0:
-                center_x, center_y, cover_w, cover_h, _gap = self._layout()
-                item = self.items[position]
-                half_w = max(1.0, (cover_w * item.profile.w_scale) / 2.0)
-                half_h = max(1.0, (cover_h * item.profile.h_scale) / 2.0)
-                self._tilt_target_x = max(-1.0, min(1.0, (point.x() - center_x) / half_w))
-                self._tilt_target_y = max(-1.0, min(1.0, (point.y() - center_y) / half_h))
-            else:
-                self._tilt_target_x = 0.0
-                self._tilt_target_y = 0.0
-            if not self._tilt_timer.isActive() and (
-                abs(self._tilt_target_x - self._tilt_x) > 0.008
-                or abs(self._tilt_target_y - self._tilt_y) > 0.008
-            ):
-                self._tilt_timer.start()
+        self._tilt_target_x = 0.0
+        self._tilt_target_y = 0.0
+        self._tilt_x = 0.0
+        self._tilt_y = 0.0
+        if self._tilt_timer.isActive():
+            self._tilt_timer.stop()
         self.setCursor(Qt.PointingHandCursor if position >= 0 else Qt.ArrowCursor)
         super().mouseMoveEvent(event)
 
@@ -1316,9 +1299,12 @@ class ShelfCanvas(QWidget):
             position = self._hit_test(event.position())
             if position == self.index and position >= 0:
                 if self.is_case_open():
-                    self.toggle_media_pulled()
+                    if self.is_media_pulled() or event.position().x() >= self.width() * 0.45:
+                        self.toggle_media_pulled()
                 else:
-                    self.toggle_flip()
+                    game = self.current_game()
+                    if game is not None:
+                        self.activated.emit(game)
             elif position >= 0:
                 self.step(position - self.index)
             event.accept()
@@ -2453,8 +2439,13 @@ class ShelfCanvas(QWidget):
                 self._back_max_scroll = item.back_max_scroll
             gl_pix: Optional[QPixmap] = item.gl_cache
         else:
-            front_pix = self._front_pixmap_for(item, base_w, base_h)
-            back_pix = self._back_pixmap_for(item, base_w, base_h)
+            tex_scale = max(2.0, dpr)
+            front_pix = self._front_pixmap_for(
+                item, max(128, int(round(base_w * tex_scale))), max(128, int(round(base_h * tex_scale)))
+            )
+            back_pix = self._back_pixmap_for(
+                item, max(128, int(round(base_w * tex_scale))), max(128, int(round(base_h * tex_scale)))
+            )
             gl_pix = renderer.render_case(
                 item.profile,
                 front_pix,
