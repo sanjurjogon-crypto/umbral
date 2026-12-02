@@ -21,7 +21,9 @@ def test_secondary_library_without_steam_exe_is_scanned(monkeypatch, tmp_path: P
     main = tmp_path / "main"
     secondary = tmp_path / "secondary"
     (main / "steamapps" / "common" / "GameA").mkdir(parents=True)
+    (main / "steamapps" / "common" / "GameA" / "gamea.exe").write_bytes(b"MZ")
     (secondary / "steamapps" / "common" / "GameB").mkdir(parents=True)
+    (secondary / "steamapps" / "common" / "GameB" / "gameb.exe").write_bytes(b"MZ")
     (main / "steam.exe").write_bytes(b"MZ")
     _manifest(main / "steamapps" / "appmanifest_100.acf", "100", "Game A", "GameA")
     _manifest(secondary / "steamapps" / "appmanifest_200.acf", "200", "Game B", "GameB")

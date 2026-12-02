@@ -7,6 +7,9 @@ from .detect import _default_roots, _unique_roots
 from .index import composite
 from .models import Emulator, Game
 from .paths import path_key as _path_key
+from .profiles import profile_for_emulator
+from .rom_rules import is_compatible_rom
+from .stores import _folder_has_game_content
 
 _GENERIC_EXE_STEMS = {
     "game",
@@ -28,21 +31,36 @@ def _is_executable_valid(path_str: str) -> bool:
     if not path_str:
         return False
     target = Path(path_str)
-    return target.is_file() or (target.suffix.lower() == ".app" and target.is_dir())
+    try:
+        if target.is_file():
+            return target.stat().st_size > 0
+        return target.suffix.lower() == ".app" and target.is_dir()
+    except OSError:
+        return False
 
 
 def is_installed(game: Game, detected_ids: set[str] | None = None) -> bool:
-    """Return True if a library entry still points to an installed game on disk."""
+    """Return True if a library entry still points to a functional, compatible game on disk."""
     if game.source == "steam":
         if not _is_executable_valid(game.executable):
             return False
-        if game.working_dir and not Path(game.working_dir).is_dir():
+        if game.working_dir and not _folder_has_game_content(Path(game.working_dir)):
             return False
         if detected_ids is not None and game.id not in detected_ids:
             return False
         return True
     if game.rom_path:
-        return Path(game.rom_path).exists()
+        if not _is_executable_valid(game.executable):
+            return False
+        profile = profile_for_emulator(game.emulator, game.executable)
+        allowed = profile.rom_extensions if profile is not None else ()
+        markers = profile.folder_markers if profile is not None else ()
+        return is_compatible_rom(
+            game.rom_path,
+            allowed_extensions=allowed,
+            system_key=game.system_key,
+            folder_markers=markers,
+        )
     if not _is_executable_valid(game.executable):
         return False
     if game.source in {"epic", "gog"} and game.working_dir and not Path(game.working_dir).is_dir():

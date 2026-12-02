@@ -142,6 +142,23 @@ def _steam_launcher(roots: list[Path], is_windows: bool | None = None) -> Path |
     return Path(which) if which else None
 
 
+def _folder_has_game_content(folder: Path) -> bool:
+    if not folder.is_dir():
+        return False
+    base_parts = len(folder.parts)
+    for dirpath, dirnames, filenames in os.walk(folder, topdown=True, onerror=lambda _e: None):
+        depth = len(Path(dirpath).parts) - base_parts
+        if depth >= 3:
+            dirnames[:] = []
+        for name in filenames:
+            try:
+                if (Path(dirpath) / name).stat().st_size > 0:
+                    return True
+            except OSError:
+                continue
+    return False
+
+
 def steam_games() -> list[Game]:
     games: dict[str, Game] = {}
     roots = steam_roots()
@@ -166,7 +183,7 @@ def steam_games() -> list[Game]:
             if _is_steam_tool(name):
                 continue
             folder = common / install_dir
-            if not folder.is_dir():
+            if not _folder_has_game_content(folder):
                 continue
             if app_id in games:
                 continue
@@ -405,7 +422,10 @@ def epic_games(roots: list[Path] | None = None) -> list[Game]:
             if not folder.is_dir():
                 continue
             executable = folder / launch if launch else None
-            if executable is None or not executable.is_file():
+            try:
+                if executable is None or not executable.is_file() or executable.stat().st_size <= 0:
+                    continue
+            except OSError:
                 continue
             covered.add(os.path.normcase(str(folder)))
             games[app_name] = Game(

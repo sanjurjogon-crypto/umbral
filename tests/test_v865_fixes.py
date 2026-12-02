@@ -508,3 +508,107 @@ def test_v878_ux_controls_plain_home_and_fullscreen_sidebar() -> None:
     assert win.isMinimized() is False
     win.close()
     win.deleteLater()
+
+
+def test_strict_routes_emulator_compatibility_and_standalone_exe(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from umbral.models import Game
+    from umbral.profiles import EMULATOR_COMPATIBLE_EXTENSIONS
+    from umbral.relink import is_installed
+    from umbral.rom_rules import is_compatible_rom
+    from umbral.standalone import discover_standalone_games
+    import umbral.stores as stores
+
+    # 1. Compatibility memory exists for emulators
+    assert ".cci" in EMULATOR_COMPATIBLE_EXTENSIONS["azahar"]
+    assert ".nsp" in EMULATOR_COMPATIBLE_EXTENSIONS["fritchii"]
+    assert ".iso" in EMULATOR_COMPATIBLE_EXTENSIONS["rpcs3"]
+    assert ".rvz" in EMULATOR_COMPATIBLE_EXTENSIONS["dolphin"]
+
+    # 2. Empty Steam folder (e.g. leftover Hades folder) is never eligible
+    steam_root = tmp_path / "Steam"
+    (steam_root / "steamapps" / "common" / "Hades").mkdir(parents=True)
+    (steam_root / "steam.exe").write_bytes(b"MZ")
+    (steam_root / "steamapps" / "appmanifest_1145360.acf").write_text(
+        '"AppState"\n{\n\t"appid"\t\t"1145360"\n\t"name"\t\t"Hades"\n\t"installdir"\t\t"Hades"\n}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(stores, "steam_roots", lambda: [steam_root])
+    assert stores.steam_games() == []
+
+    ghost_hades = Game(
+        id="pc-steam-1145360",
+        title="Hades",
+        system="Steam",
+        system_key="steam",
+        executable=str(steam_root / "steam.exe"),
+        working_dir=str(steam_root / "steamapps" / "common" / "Hades"),
+        source="steam",
+    )
+    assert is_installed(ghost_hades) is False
+
+    # 3. Emulated game requires valid emulator + compatible game file
+    azahar = tmp_path / "azahar.exe"
+    azahar.write_bytes(b"MZ")
+    rom_3ds = tmp_path / "zelda.cci"
+    rom_3ds.write_bytes(b"\x00" * 64)
+    rom_switch = tmp_path / "hollow.nsp"
+    rom_switch.write_bytes(b"\x00" * 64)
+
+    assert is_compatible_rom(rom_3ds, EMULATOR_COMPATIBLE_EXTENSIONS["azahar"], "3ds") is True
+    assert is_compatible_rom(rom_switch, EMULATOR_COMPATIBLE_EXTENSIONS["azahar"], "3ds") is False
+
+    valid_3ds = Game(
+        id="3ds-zelda",
+        title="Zelda",
+        system="3DS",
+        system_key="3ds",
+        executable=str(azahar),
+        rom_path=str(rom_3ds),
+        emulator="Azahar",
+        source="auto",
+    )
+    assert is_installed(valid_3ds) is True
+
+    incompat_3ds = Game(
+        id="3ds-bad",
+        title="Hollow",
+        system="3DS",
+        system_key="3ds",
+        executable=str(azahar),
+        rom_path=str(rom_switch),
+        emulator="Azahar",
+        source="auto",
+    )
+    assert is_installed(incompat_3ds) is False
+
+    missing_emu = Game(
+        id="3ds-noemu",
+        title="Zelda",
+        system="3DS",
+        system_key="3ds",
+        executable=str(tmp_path / "missing_azahar.exe"),
+        rom_path=str(rom_3ds),
+        emulator="Azahar",
+        source="auto",
+    )
+    assert is_installed(missing_emu) is False
+
+    # 4. Standalone .exe game detection finds Unreal games and skips utilities
+    games_dir = tmp_path / "Videojuegos"
+    routine_dir = games_dir / "Routine-SteamRIP.com" / "Routine"
+    (routine_dir / "Engine").mkdir(parents=True)
+    (routine_dir / "Routine" / "Binaries" / "Win64").mkdir(parents=True)
+    routine_exe = routine_dir / "Routine" / "Binaries" / "Win64" / "Routine-Win64-Shipping.exe"
+    routine_exe.write_bytes(b"MZ" + b"\x00" * 300_000)
+
+    util_dir = games_dir / "7-Zip"
+    util_dir.mkdir(parents=True)
+    (util_dir / "7zG.exe").write_bytes(b"MZ" + b"\x00" * 300_000)
+
+    found = discover_standalone_games(roots_override=[games_dir], include_steam=False)
+    titles = [c.title for c in found]
+    assert "Routine" in titles
+    assert "7zG" not in titles
+
