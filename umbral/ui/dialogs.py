@@ -1333,6 +1333,7 @@ class EmulatorSetupDialog(QDialog):
 
 class GameScanDialog(QDialog):
     add_requested = Signal(object)
+    ignore_requested = Signal(str)
     recheck_requested = Signal()
 
     def __init__(
@@ -1342,13 +1343,16 @@ class GameScanDialog(QDialog):
         parent: Optional[QWidget] = None,
         emulated: Optional[list[object]] = None,
         stores: Optional[list[object]] = None,
+        ambiguous_roms: Optional[list[tuple[Path, list[EmulatorProfile]]]] = None,
     ) -> None:
         super().__init__(parent)
         self.candidates = candidates
         self.pending = pending
         self.emulated = emulated or []
         self.stores = stores or []
+        self.ambiguous_roms = ambiguous_roms or []
         self._boxes: dict[str, tuple[QCheckBox, object]] = {}
+        self._ambiguous_combos: dict[str, QComboBox] = {}
         self.setWindowTitle("Juegos encontrados")
         self.setModal(True)
         self.setMinimumSize(860, 620)
@@ -1380,6 +1384,7 @@ class GameScanDialog(QDialog):
         rows.setSpacing(8)
 
         confirmed = [item for item in candidates if item.online_ok]
+        doubtful = [item for item in candidates if not item.online_ok]
 
         if self.stores:
             rows.addWidget(self._section("Steam, Epic Games y GOG"))
@@ -1396,12 +1401,22 @@ class GameScanDialog(QDialog):
             for candidate in confirmed:
                 rows.addWidget(self._candidate_row(candidate))
 
+        if doubtful:
+            rows.addWidget(self._section("En duda (elige si añadir o ignorar siempre)"))
+            for candidate in doubtful:
+                rows.addWidget(self._candidate_row(candidate))
+
+        if self.ambiguous_roms:
+            rows.addWidget(self._section("ROMs ambiguas (elige consola/emulador)"))
+            for rom_path, profiles in self.ambiguous_roms:
+                rows.addWidget(self._ambiguous_rom_row(rom_path, profiles))
+
         if pending:
             rows.addWidget(self._section("Descargas y archivos sin juego"))
             for download in pending:
                 rows.addWidget(self._download_row(download))
 
-        if not confirmed and not pending and not self.emulated and not self.stores:
+        if not confirmed and not doubtful and not self.ambiguous_roms and not pending and not self.emulated and not self.stores:
             empty = QLabel(
                 "No se ha encontrado ningún juego nuevo compatible con tus emuladores o verificado en internet."
             )
@@ -1501,6 +1516,68 @@ class GameScanDialog(QDialog):
             )
             row.addWidget(open_button, 0, Qt.AlignTop)
 
+        ignore_btn = QPushButton("Ignorar siempre")
+        ignore_btn.setObjectName("ghost")
+        ignore_btn.setCursor(Qt.PointingHandCursor)
+        ignore_btn.clicked.connect(
+            lambda _checked=False, k=key, p=str(candidate.executable), f=frame: self._ignore_item(k, p, f)
+        )
+        row.addWidget(ignore_btn, 0, Qt.AlignTop)
+
+        return frame
+
+    def _ignore_item(self, box_key: str, file_path: str, frame: QFrame) -> None:
+        entry = self._boxes.pop(box_key, None)
+        if entry is not None:
+            entry[0].setChecked(False)
+        self._ambiguous_combos.pop(box_key, None)
+        frame.hide()
+        self.ignore_requested.emit(file_path)
+
+    def _ambiguous_rom_row(self, rom_path: Path, profiles: list[EmulatorProfile]) -> QWidget:
+        frame = QFrame()
+        frame.setObjectName("tile")
+        row = QHBoxLayout(frame)
+        row.setContentsMargins(14, 11, 14, 11)
+        row.setSpacing(12)
+
+        box = QCheckBox()
+        box.setChecked(False)
+        key = f"ambig::{str(rom_path).lower()}"
+        self._boxes[key] = (box, ("ambiguous_rom", rom_path, key))
+        row.addWidget(box, 0, Qt.AlignTop)
+
+        text = QVBoxLayout()
+        text.setSpacing(2)
+        heading = QLabel(clean_title(rom_path.name))
+        heading.setStyleSheet("font-weight: 700;")
+        heading.setWordWrap(True)
+        text.addWidget(heading)
+
+        meta = QLabel("Archivo ambiguo: elige con qué emulador compatible abrirlo")
+        meta.setObjectName("muted")
+        meta.setWordWrap(True)
+        text.addWidget(meta)
+
+        path_label = QLabel(str(rom_path))
+        path_label.setObjectName("tiny")
+        path_label.setWordWrap(True)
+        text.addWidget(path_label)
+        row.addLayout(text, 1)
+
+        combo = QComboBox()
+        for prof in profiles:
+            combo.addItem(f"{prof.system} ({prof.name})", prof.key)
+        self._ambiguous_combos[key] = combo
+        row.addWidget(combo, 0, Qt.AlignTop)
+
+        ignore_btn = QPushButton("Ignorar siempre")
+        ignore_btn.setObjectName("ghost")
+        ignore_btn.setCursor(Qt.PointingHandCursor)
+        ignore_btn.clicked.connect(
+            lambda _checked=False, k=key, p=str(rom_path), f=frame: self._ignore_item(k, p, f)
+        )
+        row.addWidget(ignore_btn, 0, Qt.AlignTop)
         return frame
 
     def _emulated_row(self, game: Game) -> QWidget:
@@ -1593,7 +1670,14 @@ class GameScanDialog(QDialog):
     def _add(self) -> None:
         selected: list[object] = []
         for box, item in self._boxes.values():
-            if box.isChecked():
+            if not box.isChecked():
+                continue
+            if isinstance(item, tuple) and len(item) == 3 and item[0] == "ambiguous_rom":
+                _, rom_path, key = item
+                combo = self._ambiguous_combos.get(key)
+                prof_key = combo.currentData() if combo is not None else ""
+                selected.append(("ambiguous_rom", rom_path, prof_key))
+            else:
                 selected.append(item)
         self.add_requested.emit(selected)
         super().accept()

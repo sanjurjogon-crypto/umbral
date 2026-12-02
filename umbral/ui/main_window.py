@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 
 from ..cover_worker import CoverWorker
 from ..covers import clear_cover_cache, cover_needs_refresh, game_cover
-from .. import __version__
+from .. import __version__, format_version
 from ..consoles import CONSOLE_EXTENSIONS
 from ..detect import DETECTION_VERSION, working_dir_for
 from ..downloads import Download, emulator_for, mark_seen
@@ -281,7 +281,7 @@ class MainWindow(QMainWindow):
         self.update_button.setCursor(Qt.PointingHandCursor)
         self.update_button.clicked.connect(lambda: self._check_updates(manual=True))
         side.addWidget(self.update_button)
-        self.version_label = QLabel(f"v{__version__} · biblioteca local")
+        self.version_label = QLabel(f"{format_version(__version__)} · biblioteca local")
         self.version_label.setObjectName("tiny")
         side.addWidget(self.version_label)
         credit = QLabel("Un proyecto de Gonzalo Sanjurjo")
@@ -386,6 +386,8 @@ class MainWindow(QMainWindow):
         self.settings_page.export_diagnostics.connect(self._export_diagnostics)
         self.settings_page.export_library.connect(self._export_library)
         self.settings_page.import_library.connect(self._import_library)
+        self.settings_page.export_zip.connect(self._export_full_zip)
+        self.settings_page.import_zip.connect(self._import_full_zip)
         self.settings_page.unhide_game_requested.connect(self._unhide_game)
         self.settings_page.unhide_path_requested.connect(self._unhide_path)
         self.settings_page.check_updates.connect(lambda: self._check_updates(manual=True))
@@ -716,7 +718,10 @@ class MainWindow(QMainWindow):
         mykey = getattr(self, "_notice_key", "")
         hidden_paths = {
             _path_key(str(item))
-            for item in self.store.settings.get("hidden_paths", [])
+            for item in (
+                list(self.store.settings.get("hidden_paths", []))
+                + list(self.store.settings.get("ignored_executables", []))
+            )
         }
         try:
             pending = pending_downloads(
@@ -862,6 +867,40 @@ class MainWindow(QMainWindow):
                     handle.write(f"{line}\n")
         except OSError:
             pass
+
+    def _export_full_zip(self) -> None:
+        default_name = f"umbral-backup-{format_version(__version__)}.zip"
+        destination, _ = QFileDialog.getSaveFileName(
+            self,
+            "Exportar copia completa (.zip)",
+            str(downloads_dir() / default_name),
+            "Archivo ZIP (*.zip)",
+        )
+        if not destination:
+            return
+        try:
+            saved = self.store.export_full_zip(Path(destination))
+            self.toast.show_message(f"Copia completa guardada en {saved.name}.")
+        except OSError as error:
+            self._show_error("No se pudo exportar la copia", str(error))
+
+    def _import_full_zip(self) -> None:
+        source, _ = QFileDialog.getOpenFileName(
+            self,
+            "Importar copia completa (.zip)",
+            str(downloads_dir()),
+            "Archivo ZIP (*.zip)",
+        )
+        if not source:
+            return
+        try:
+            added, updated = self.store.import_full_zip(Path(source))
+            self._refresh_all()
+            self.toast.show_message(
+                f"Copia restaurada: {added} añadidos, {updated} actualizados."
+            )
+        except Exception as error:  # noqa: BLE001
+            self._show_error("No se pudo importar la copia", str(error))
 
     def _export_diagnostics(self) -> None:
         from PySide6.QtCore import QStandardPaths
@@ -1643,7 +1682,10 @@ class MainWindow(QMainWindow):
         hidden = {str(item) for item in self.store.settings.get("hidden_games", [])}
         hidden_paths = {
             _path_key(str(item))
-            for item in self.store.settings.get("hidden_paths", [])
+            for item in (
+                list(self.store.settings.get("hidden_paths", []))
+                + list(self.store.settings.get("ignored_executables", []))
+            )
         }
         existing_title_sys = {
             (re.sub(r"[^a-z0-9]+", "", (g.title or "").lower()), g.system_key)
@@ -1706,14 +1748,7 @@ class MainWindow(QMainWindow):
         fresh = [
             candidate
             for candidate in candidates
-            if (
-                candidate.online_ok
-                or (
-                    candidate.score >= 4
-                    and any(eng in (candidate.engine or "") for eng in ("Unreal", "Unity", "Godot"))
-                )
-            )
-            and candidate.executable.is_file()
+            if candidate.executable.is_file()
             and "zelda3" not in candidate.executable.name.lower()
             and "zelda3" not in (candidate.display_title or "").lower()
             and _path_key(str(candidate.executable)) not in known
@@ -1733,6 +1768,7 @@ class MainWindow(QMainWindow):
                     and str(candidate.steam_app_id) not in new_game_appids
                 )
             )
+            and (candidate.online_ok or candidate.score >= 3 or bool(candidate.engine))
         ]
         store_fresh = [game for game in new_games if game.source in {"steam", "epic", "gog"}]
         emulated_fresh = [game for game in new_games if game.source not in {"steam", "epic", "gog"}]
@@ -1753,16 +1789,40 @@ class MainWindow(QMainWindow):
                 continue
             filtered_pending.append(download)
         pending = filtered_pending
-        if not fresh and not pending and not emulated_fresh and not store_fresh:
+        ambiguous_roms = [
+            (rom_p, profs)
+            for rom_p, profs in getattr(self.scan_worker, "ambiguous_roms", [])
+            if _path_key(str(rom_p)) not in downloaded_known
+            and _path_key(str(rom_p)) not in hidden_paths
+        ]
+        if not fresh and not ambiguous_roms and not pending and not emulated_fresh and not store_fresh:
             self.toast.show_message("No hay juegos nuevos que añadir.")
             return
 
         dialog = GameScanDialog(
-            fresh, pending, self, emulated=emulated_fresh, stores=store_fresh
+            fresh,
+            pending,
+            self,
+            emulated=emulated_fresh,
+            stores=store_fresh,
+            ambiguous_roms=ambiguous_roms,
         )
         dialog.add_requested.connect(self._add_scan_selection)
+        dialog.ignore_requested.connect(self._ignore_scan_path)
         dialog.recheck_requested.connect(self._recheck_scan)
         dialog.exec()
+
+    def _ignore_scan_path(self, path_str: str) -> None:
+        key = _path_key(path_str)
+        if not key:
+            return
+        ignored = self.store.settings.setdefault("ignored_executables", [])
+        if key not in {_path_key(str(x)) for x in ignored}:
+            ignored.append(key)
+        hidden = self.store.settings.setdefault("hidden_paths", [])
+        if key not in {_path_key(str(x)) for x in hidden}:
+            hidden.append(key)
+        self.store.save_settings()
 
     def _recheck_scan(self) -> None:
         self._clear_scan_worker()
@@ -1791,6 +1851,14 @@ class MainWindow(QMainWindow):
                 game = self._game_from_download(item)
                 if game is not None:
                     downloads.append(item)
+            elif isinstance(item, tuple) and len(item) == 3 and item[0] == "ambiguous_rom":
+                _, rom_path, prof_key = item
+                from ..detect import _game_from_rom
+                from ..profiles import all_profiles as _all_profiles
+                prof = next((p for p in _all_profiles(self.store.settings) if p.key == prof_key), None)
+                emu = next((e for e in self.emulators if getattr(e, "key", "") == prof_key and getattr(e, "found", False)), None)
+                if prof is not None and emu is not None:
+                    game = _game_from_rom(Path(rom_path), emu, prof)
             if game is None:
                 continue
             if game.id in existing_ids:

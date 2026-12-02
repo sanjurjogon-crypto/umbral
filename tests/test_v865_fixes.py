@@ -667,4 +667,45 @@ def test_strict_routes_emulator_compatibility_and_standalone_exe(
     assert st2.games[0].sessions == 4
     assert st2.games[0].backdrop == str(bd)
 
+    # 7. Title-based fallback restores playtime/backdrop even if game.id changed, plus full ZIP export/import
+    st2.games.clear()
+    g_renamed_id = Game(
+        id="pc-routine-new-id",
+        title="Routine",
+        system="PC",
+        system_key="pc",
+        executable=str(routine_exe),
+        source="standalone",
+    )
+    st2.merge_detected([g_renamed_id])
+    matched = st2.get("pc-routine-new-id")
+    assert matched is not None
+    assert matched.playtime_seconds == 3600
+    assert matched.backdrop == str(bd)
+
+    zip_path = tmp_path / "full-backup.zip"
+    st2.export_full_zip(zip_path)
+    assert zip_path.is_file()
+
+    # 8. Versioning v.102 > 8.80.0 and Steam StateFlags validation
+    from umbral import __version__, format_version
+    from umbral.updater import is_newer, parse_version
+
+    assert __version__ == "v.102"
+    assert format_version(__version__) == "v.102"
+    assert parse_version("v.102") == (102,)
+    assert is_newer("v.102", "8.80.0") is True
+
+    steam_dir2 = tmp_path / "SteamFlags"
+    (steam_dir2 / "steamapps" / "common" / "Unfinished").mkdir(parents=True)
+    (steam_dir2 / "steamapps" / "common" / "Unfinished" / "game.exe").write_bytes(b"MZ")
+    (steam_dir2 / "steam.exe").write_bytes(b"MZ")
+    (steam_dir2 / "steamapps" / "appmanifest_999.acf").write_text(
+        '"AppState"\n{\n\t"appid"\t\t"999"\n\t"name"\t\t"Unfinished"\n\t"installdir"\t\t"Unfinished"\n\t"StateFlags"\t\t"2"\n}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(stores, "steam_roots", lambda: [steam_dir2])
+    assert stores.steam_games() == []
+
+
 

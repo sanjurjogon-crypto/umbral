@@ -57,22 +57,22 @@ def test_postpone_persists_dismissed_version_across_restore(monkeypatch, tmp_pat
     window = MainWindow()
     window.store.settings["update_last_check"] = "2099-01-01T00:00:00+00:00"
     info = UpdateInfo(
-        version="99.0.0",
-        tag="v99.0.0",
+        version="v.999",
+        tag="v.999",
         notes="Novedad",
-        asset_url="https://github.com/sanjurjogon-crypto/umbral/releases/download/v99.0.0/Umbral.exe",
+        asset_url="https://github.com/sanjurjogon-crypto/umbral/releases/download/v.999/Umbral.exe",
         asset_name="Umbral.exe",
         size=1024,
         digest="",
         sha_url="",
-        page_url="https://github.com/sanjurjogon-crypto/umbral/releases/tag/v99.0.0",
+        page_url="https://github.com/sanjurjogon-crypto/umbral/releases/tag/v.999",
         published_at="",
     )
     window._on_update_checked(info, manual=False)
-    assert window.store.settings["update_known"]["version"] == "99.0.0"
+    assert window.store.settings["update_known"]["version"] == "v.999"
 
     window._postpone_update()
-    assert window.store.settings["update_dismissed_version"] == "99.0.0"
+    assert window.store.settings["update_dismissed_version"] == "v.999"
     assert not window.update_banner.isVisible()
 
     # Simula un reinicio restaurando desde settings.json: no debe volver a abrir el banner.

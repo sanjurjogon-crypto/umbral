@@ -22,6 +22,24 @@ class Detection:
     emulators: list[Emulator] = field(default_factory=list)
     roms: list[str] = field(default_factory=list)
     diagnostics: list[str] = field(default_factory=list)
+    ambiguous_roms: list[tuple[Path, list[EmulatorProfile]]] = field(default_factory=list)
+
+
+_NON_GAME_ISO_TOKENS = (
+    "ubuntu",
+    "debian",
+    "fedora",
+    "archlinux",
+    "linuxmint",
+    "manjaro",
+    "windows",
+    "win10",
+    "win11",
+    "vboxguestadditions",
+    "virtio",
+    "installer",
+    "recovery",
+)
 
 
 def _default_roots() -> list[Path]:
@@ -676,10 +694,24 @@ def detect(
     games: list[Game] = []
     seen_roms: set[str] = set()
     rom_paths: set[str] = set()
+    ambiguous_roms: list[tuple[Path, list[EmulatorProfile]]] = []
 
     for rom in roms:
         profile = _profile_for_rom(rom, auto_profiles)
         if profile is None or not is_compatible_rom(rom, profile.rom_extensions, profile.system_key):
+            suffix = rom.suffix.lower()
+            lower_name = rom.name.lower()
+            if (
+                suffix in AMBIGUOUS_EXTENSIONS
+                and rom.is_file()
+                and rom.stat().st_size > 0
+                and not any(tok in lower_name for tok in _NON_GAME_ISO_TOKENS)
+            ):
+                compat = [p for p in auto_profiles if suffix in p.rom_extensions]
+                if compat:
+                    ambiguous_roms.append((rom, compat))
+                    diagnostics.append(f"ROM ambigua (requiere elegir consola): {rom}")
+                    continue
             diagnostics.append(f"Descartado: {rom} (no es compatible o no parece una ROM válida)")
             continue
         key = str(rom).lower()
@@ -795,4 +827,5 @@ def detect(
         emulators=found_emulators,
         roms=sorted(rom_paths),
         diagnostics=diagnostics,
+        ambiguous_roms=ambiguous_roms,
     )
