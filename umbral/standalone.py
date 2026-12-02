@@ -132,6 +132,24 @@ EXCLUDED_EXE_NAMES = {
     "vlc.exe",
     "vlc-cache-gen.exe",
     "virtualbox.exe",
+    "edex-ui.exe",
+    "recuva.exe",
+    "recuva64.exe",
+    "7zg.exe",
+    "core temp.exe",
+    "packettracer.exe",
+    "etwdump.exe",
+    "presentmon_x64.exe",
+    "presentmon.exe",
+    "pawnioutil.exe",
+    "sensetvm.exe",
+    "xboxservice.exe",
+    "epiconlineservicesuserhelper.exe",
+    "eosoverlayrenderer-win64-shipping.exe",
+    "eosbootstrapper.exe",
+    "epicwebhelper.exe",
+    "discordsystemhelper.exe",
+    "easyanticheat_eos.exe",
     "python",
     "python3",
     "pip",
@@ -184,6 +202,11 @@ EXCLUDED_NAME_PATTERNS = (
     "patcher",
     "update",
     "benchmark",
+    "npcap",
+    "bootstrapper",
+    "overlayrenderer",
+    "packettracer",
+    "etwdump",
 )
 
 EXCLUDED_COMPANIES = {
@@ -804,9 +827,13 @@ def discover_standalone_games(
     exclude_executables: Iterable[str] | None = None,
     exclude_dirs: Iterable[str] | None = None,
     include_steam: bool = True,
+    roots_override: Iterable[Path] | None = None,
 ) -> list[StandaloneCandidate]:
-    extra_roots = [Path(folder) for folder in (scan_folders or []) if folder and Path(folder).exists()]
-    roots = _unique_roots([*_default_roots(), *extra_roots])
+    if roots_override is not None:
+        roots = _unique_roots([Path(folder) for folder in roots_override if folder and Path(folder).exists()])
+    else:
+        extra_roots = [Path(folder) for folder in (scan_folders or []) if folder and Path(folder).exists()]
+        roots = _unique_roots([*_default_roots(), *extra_roots])
     excluded_executables = {
         os.path.normcase(str(Path(value).resolve()))
         for value in (exclude_executables or [])
@@ -839,7 +866,7 @@ def discover_standalone_games(
             size = executable.stat().st_size
         except OSError:
             continue
-        if size < 262_144:
+        if size < 65_536:
             continue
 
         info = _file_version_info(executable)
@@ -848,6 +875,8 @@ def discover_standalone_games(
 
         exe_parent = executable.parent
         engine, engine_score, engine_root = _engine_info(exe_parent)
+        if size < 262_144 and engine_score == 0:
+            continue
         folder_score = _folder_score(engine_root if engine_score else exe_parent)
         loose = any(_same_path(exe_parent, root) for root in roots)
         game_root = _infer_game_root(exe_parent, engine_root, roots)

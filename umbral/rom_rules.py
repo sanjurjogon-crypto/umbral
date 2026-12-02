@@ -127,15 +127,24 @@ OTHER_ROM_EXTENSIONS = frozenset(
         ".cia",
         ".cxi",
         ".nsp",
+        ".nsz",
         ".xci",
+        ".xcz",
+        ".nup",
         ".nro",
+        ".3dsx",
         ".iso",
         ".rvz",
         ".wbfs",
         ".gcm",
         ".gcz",
+        ".ciso",
+        ".wia",
+        ".wad",
         ".wud",
         ".wux",
+        ".wua",
+        ".rpx",
         ".cso",
         ".pbp",
         ".gdi",
@@ -143,6 +152,12 @@ OTHER_ROM_EXTENSIONS = frozenset(
         ".chd",
         ".a26",
         ".vpk",
+        ".pkg",
+        ".xex",
+        ".xiso",
+        ".zar",
+        ".dsi",
+        ".ccd",
         ".d64",
         ".crt",
         ".tap",
@@ -397,3 +412,47 @@ def validate_rom(path: str | Path, system_key: str = "") -> bool:
 
 def plausible(path: str | Path, system_key: str) -> bool:
     return validate_rom(path, system_key)
+
+
+def is_valid_ps3_game_folder(folder: str | Path) -> bool:
+    """Return True if folder is a PS3 disc folder containing a non-empty EBOOT.BIN."""
+    root = Path(folder)
+    if not root.is_dir():
+        return False
+    ps3_dir = root if root.name.lower() == "ps3_game" else root / "PS3_GAME"
+    eboot = ps3_dir / "USRDIR" / "EBOOT.BIN"
+    try:
+        return eboot.is_file() and eboot.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def is_compatible_rom(
+    path: str | Path,
+    allowed_extensions: tuple[str, ...] | set[str] | list[str] = (),
+    system_key: str = "",
+    folder_markers: tuple[str, ...] = (),
+) -> bool:
+    """Return True only if path is an existing, non-empty game file/folder compatible with the emulator/system."""
+    candidate = Path(path)
+    try:
+        if candidate.is_dir():
+            if any(m.lower() == "ps3_game" for m in folder_markers) or system_key == "ps3":
+                return is_valid_ps3_game_folder(candidate)
+            return False
+        if not candidate.is_file() or candidate.stat().st_size <= 0:
+            return False
+    except OSError:
+        return False
+
+    suffix = candidate.suffix.lower()
+    allowed = {ext.lower() for ext in allowed_extensions if ext}
+    if not allowed and system_key:
+        from .consoles import CONSOLE_EXTENSIONS
+
+        allowed = {ext.lower() for ext in CONSOLE_EXTENSIONS.get(system_key, ())}
+    if allowed and suffix not in allowed:
+        return False
+    if is_ambiguous(candidate):
+        return validate_rom(candidate, system_key)
+    return True

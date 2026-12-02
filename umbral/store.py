@@ -16,8 +16,9 @@ from .paths import (
     settings_file,
     usage_file,
 )
+from .profiles import profile_for_emulator
 from .relink import is_installed
-from .rom_rules import is_ambiguous, plausible
+from .rom_rules import is_ambiguous, is_compatible_rom, plausible
 
 BACKUP_COUNT = 3
 
@@ -207,9 +208,13 @@ class Store:
             if (
                 game.source == "auto"
                 and game.rom_path
-                and Path(game.rom_path).is_file()
-                and is_ambiguous(game.rom_path)
-                and not plausible(game.rom_path, game.system_key)
+                and Path(game.rom_path).exists()
+                and not is_compatible_rom(
+                    game.rom_path,
+                    allowed_extensions=(prof.rom_extensions if (prof := profile_for_emulator(game.emulator, game.executable)) else ()),
+                    system_key=game.system_key,
+                    folder_markers=(prof.folder_markers if prof else ()),
+                )
             ):
                 removed += 1
                 continue
@@ -446,9 +451,13 @@ class Store:
             if (
                 fresh.source == "auto"
                 and fresh.rom_path
-                and Path(fresh.rom_path).is_file()
-                and is_ambiguous(fresh.rom_path)
-                and not plausible(fresh.rom_path, fresh.system_key)
+                and Path(fresh.rom_path).exists()
+                and not is_compatible_rom(
+                    fresh.rom_path,
+                    allowed_extensions=(prof.rom_extensions if (prof := profile_for_emulator(fresh.emulator, fresh.executable)) else ()),
+                    system_key=fresh.system_key,
+                    folder_markers=(prof.folder_markers if prof else ()),
+                )
             ):
                 continue
             existing = by_id.get(fresh.id)

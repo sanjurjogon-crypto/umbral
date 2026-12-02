@@ -123,7 +123,7 @@ PROFILES: tuple[EmulatorProfile, ...] = (
         system_key="switch2",
         exe_names=("lichii.exe", "fritchii.exe", "lichii", "fritchii"),
         arguments=("-g", "{rom}"),
-        rom_extensions=(".nup", ".nsp", ".xci"),
+        rom_extensions=(".nup", ".nsp", ".xci", ".nsz", ".xcz"),
         priority=10,
         accent="#6EA8FE",
         description="Juego de Switch 2 lanzado con Fritchii.",
@@ -135,7 +135,7 @@ PROFILES: tuple[EmulatorProfile, ...] = (
         system_key="ps3",
         exe_names=("rpcs3.exe", "rpcs3", "rpcs3.appimage"),
         arguments=("--no-gui", "{rom}"),
-        rom_extensions=(".iso",),
+        rom_extensions=(".iso", ".pkg"),
         folder_markers=("PS3_GAME",),
         search_paths=(
             r"%LOCALAPPDATA%\Programs\RPCS3\rpcs3.exe",
@@ -155,7 +155,7 @@ PROFILES: tuple[EmulatorProfile, ...] = (
         system="3DS",
         system_key="3ds",
         exe_names=("azahar.exe", "azahar", "azahar.appimage"),
-        rom_extensions=(".3ds", ".cci", ".cia", ".cxi"),
+        rom_extensions=(".3ds", ".cci", ".cia", ".cxi", ".3dsx"),
         search_paths=(
             r"%PROGRAMFILES%\Azahar\azahar.exe",
             r"%PROGRAMFILES(X86)%\Azahar\azahar.exe",
@@ -175,7 +175,7 @@ PROFILES: tuple[EmulatorProfile, ...] = (
         systems=("gamecube",),
         exe_names=("dolphin.exe", "dolphin-emu.exe", "dolphin-emu", "dolphin-emu-qt2"),
         arguments=("-e", "{rom}"),
-        rom_extensions=(".iso", ".rvz", ".wbfs", ".gcm", ".gcz"),
+        rom_extensions=(".iso", ".rvz", ".wbfs", ".gcm", ".gcz", ".ciso", ".wia", ".wad"),
         search_paths=(
             r"%PROGRAMFILES%\Dolphin\Dolphin.exe",
             r"%LOCALAPPDATA%\Programs\Dolphin\Dolphin.exe",
@@ -192,7 +192,7 @@ PROFILES: tuple[EmulatorProfile, ...] = (
         system="PS2",
         system_key="ps2",
         exe_names=("pcsx2-qt.exe", "pcsx2.exe", "pcsx2-qt", "pcsx2", "pcsx2.appimage"),
-        rom_extensions=(".iso", ".chd"),
+        rom_extensions=(".iso", ".chd", ".cso", ".bin", ".cue"),
         search_paths=(
             r"%LOCALAPPDATA%\Programs\PCSX2\pcsx2-qt.exe",
             r"%PROGRAMFILES%\PCSX2\pcsx2-qt.exe",
@@ -216,7 +216,7 @@ PROFILES: tuple[EmulatorProfile, ...] = (
             "duckstation",
             "duckstation.appimage",
         ),
-        rom_extensions=(".cue", ".pbp", ".chd"),
+        rom_extensions=(".cue", ".bin", ".pbp", ".chd", ".iso", ".ccd"),
         search_paths=(
             r"%LOCALAPPDATA%\Programs\DuckStation\duckstation-qt-x64-ReleaseLTCG.exe",
             r"%PROGRAMFILES%\DuckStation\duckstation-qt-x64-ReleaseLTCG.exe",
@@ -272,7 +272,7 @@ PROFILES: tuple[EmulatorProfile, ...] = (
         system="Switch",
         system_key="switch",
         exe_names=("ryujinx.exe", "ryujinx", "ryujinx.appimage"),
-        rom_extensions=(".nsp", ".xci", ".nro"),
+        rom_extensions=(".nsp", ".xci", ".nro", ".nsz", ".xcz"),
         search_paths=(
             r"%LOCALAPPDATA%\Programs\Ryujinx\Ryujinx.exe",
             r"%PROGRAMFILES%\Ryujinx\Ryujinx.exe",
@@ -289,7 +289,7 @@ PROFILES: tuple[EmulatorProfile, ...] = (
         system_key="switch",
         exe_names=("eden.exe", "eden", "eden.appimage"),
         arguments=("-f", "-g", "{rom}"),
-        rom_extensions=(".nsp", ".xci", ".nro"),
+        rom_extensions=(".nsp", ".xci", ".nro", ".nsz", ".xcz"),
         search_paths=(
             r"%LOCALAPPDATA%\Programs\Eden\eden.exe",
             r"%LOCALAPPDATA%\eden\eden.exe",
@@ -305,7 +305,7 @@ PROFILES: tuple[EmulatorProfile, ...] = (
         system_key="switch",
         exe_names=("sudachi.exe", "sudachi", "sudachi.appimage"),
         arguments=("-f", "-g", "{rom}"),
-        rom_extensions=(".nsp", ".xci", ".nro"),
+        rom_extensions=(".nsp", ".xci", ".nro", ".nsz", ".xcz"),
         search_paths=(
             r"%LOCALAPPDATA%\Programs\Sudachi\sudachi.exe",
             r"%LOCALAPPDATA%\sudachi\sudachi.exe",
@@ -321,7 +321,7 @@ PROFILES: tuple[EmulatorProfile, ...] = (
         system_key="switch",
         exe_names=("yuzu.exe", "suyu.exe", "yuzu", "suyu", "yuzu.appimage", "suyu.appimage"),
         arguments=("-f", "-g", "{rom}"),
-        rom_extensions=(".nsp", ".xci", ".nro"),
+        rom_extensions=(".nsp", ".xci", ".nro", ".nsz", ".xcz"),
         search_paths=(
             r"%LOCALAPPDATA%\yuzu\yuzu-windows-msvc\yuzu.exe",
             r"%LOCALAPPDATA%\Programs\yuzu\yuzu.exe",
@@ -336,7 +336,7 @@ PROFILES: tuple[EmulatorProfile, ...] = (
         system="DS",
         system_key="nds",
         exe_names=("melonds.exe", "melonds", "melonds.appimage"),
-        rom_extensions=(".nds",),
+        rom_extensions=(".nds", ".dsi"),
         search_paths=(
             r"%LOCALAPPDATA%\Programs\melonDS\melonDS.exe",
             r"%PROGRAMFILES%\melonDS\melonDS.exe",
@@ -730,6 +730,29 @@ PROFILES: tuple[EmulatorProfile, ...] = (
 )
 
 PROFILE_BY_KEY: dict[str, EmulatorProfile] = {profile.key: profile for profile in PROFILES}
+
+EMULATOR_COMPATIBLE_EXTENSIONS: dict[str, tuple[str, ...]] = {
+    profile.key: profile.rom_extensions for profile in PROFILES if profile.rom_extensions
+}
+
+
+def profile_for_emulator(
+    emulator_name_or_key: str = "",
+    executable: str = "",
+    profiles: list[EmulatorProfile] | None = None,
+) -> EmulatorProfile | None:
+    pool = profiles if profiles is not None else list(PROFILES)
+    needle = (emulator_name_or_key or "").strip().lower()
+    if needle:
+        for profile in pool:
+            if profile.key.lower() == needle or profile.name.lower() == needle:
+                return profile
+    exe_name = Path(executable).name.lower() if executable else ""
+    if exe_name:
+        for profile in pool:
+            if exe_name in profile.wanted_names:
+                return profile
+    return None
 
 def profile_from_dict(data: object) -> EmulatorProfile | None:
     if not isinstance(data, dict):

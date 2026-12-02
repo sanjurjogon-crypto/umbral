@@ -1706,7 +1706,14 @@ class MainWindow(QMainWindow):
         fresh = [
             candidate
             for candidate in candidates
-            if candidate.online_ok
+            if (
+                candidate.online_ok
+                or (
+                    candidate.score >= 4
+                    and any(eng in (candidate.engine or "") for eng in ("Unreal", "Unity", "Godot"))
+                )
+            )
+            and candidate.executable.is_file()
             and "zelda3" not in candidate.executable.name.lower()
             and "zelda3" not in (candidate.display_title or "").lower()
             and _path_key(str(candidate.executable)) not in known

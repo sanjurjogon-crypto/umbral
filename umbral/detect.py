@@ -10,7 +10,7 @@ from .consoles import SYSTEM_LABELS
 from .index import FileIndex, composite
 from .models import Emulator, Game, slugify
 from .profiles import PROFILE_BY_KEY, PROFILES, EmulatorProfile
-from .rom_rules import AMBIGUOUS_EXTENSIONS, rom_system, validate_rom
+from .rom_rules import AMBIGUOUS_EXTENSIONS, is_compatible_rom, is_valid_ps3_game_folder, rom_system, validate_rom
 from .stores import store_games
 
 DETECTION_VERSION = 6
@@ -668,14 +668,20 @@ def detect(
 
     for rom in roms:
         profile = _profile_for_rom(rom, auto_profiles)
-        if profile is None:
-            diagnostics.append(f"Descartado: {rom} (no parece una ROM válida)")
+        if profile is None or not is_compatible_rom(rom, profile.rom_extensions, profile.system_key):
+            diagnostics.append(f"Descartado: {rom} (no es compatible o no parece una ROM válida)")
             continue
         key = str(rom).lower()
         if key in seen_roms:
             continue
+        emulator = next(
+            (item for item in found_emulators if item.key == profile.key and item.executable and Path(item.executable).is_file()),
+            None,
+        )
+        if emulator is None:
+            diagnostics.append(f"Descartado: {rom} (sin emulador funcional para {profile.name})")
+            continue
         seen_roms.add(key)
-        emulator = next(item for item in found_emulators if item.key == profile.key)
         games.append(_game_from_rom(rom, emulator, profile))
         rom_paths.add(str(rom))
         diagnostics.append(f"Juego {profile.name}: {rom}")
@@ -688,14 +694,22 @@ def detect(
         wanted_markers = {marker.lower() for marker in profile.folder_markers}
         if not wanted_markers:
             continue
+        emulator = next(
+            (item for item in found_emulators if item.key == profile.key and item.executable and Path(item.executable).is_file()),
+            None,
+        )
+        if emulator is None:
+            continue
         for folder, marker in marked:
             if marker not in wanted_markers:
+                continue
+            if marker == "ps3_game" and not is_valid_ps3_game_folder(folder):
+                diagnostics.append(f"Descartado: {folder} (carpeta PS3_GAME sin EBOOT.BIN funcional)")
                 continue
             key = str(folder).lower()
             if key in seen_roms:
                 continue
             seen_roms.add(key)
-            emulator = next(item for item in found_emulators if item.key == profile.key)
             games.append(_game_from_folder(folder, emulator, profile))
             rom_paths.add(str(folder))
 
@@ -715,6 +729,37 @@ def detect(
     diagnostics.append(
         f"Tiendas: {sum(1 for game in games if game.source in {'steam', 'epic', 'gog'})} juegos de Steam, Epic y GOG."
     )
+
+    try:
+        from .standalone import discover_standalone_games
+
+        home = Path.home()
+        pc_roots: list[Path] = [
+            home / "Games",
+            home / "Juegos",
+            home / "Downloads" / "Videojuegos",
+            Path(r"C:\Games"),
+            Path(r"C:\Juegos"),
+        ]
+        for folder in scan_folders or []:
+            if folder:
+                pc_roots.append(Path(folder))
+        existing_pc_roots = [str(p) for p in _unique_roots(pc_roots) if p.is_dir()]
+        if existing_pc_roots:
+            standalone_hits = discover_standalone_games(
+                existing_pc_roots,
+                exclude_executables=[emu.executable for emu in found_emulators if emu.executable],
+                include_steam=True,
+                roots_override=[Path(p) for p in existing_pc_roots],
+            )
+            added_pc = 0
+            for cand in standalone_hits:
+                if cand.score >= 4 and cand.engine and cand.executable.is_file() and cand.executable.stat().st_size > 0:
+                    games.append(cand.to_game())
+                    added_pc += 1
+                    diagnostics.append(f"Juego PC (.exe): {cand.title} -> {cand.executable}")
+    except Exception:  # noqa: BLE001 - el escaneo standalone no debe tumbar detect()
+        pass
 
     deduplicated: dict[str, Game] = {}
     for game in games:

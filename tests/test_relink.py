@@ -63,6 +63,7 @@ def test_is_installed_handles_steam_store_pc_and_rom(tmp_path: Path) -> None:
     steam_exe.write_bytes(b"MZ")
     steam_dir = tmp_path / "steamapps" / "common" / "EldenRing"
     steam_dir.mkdir(parents=True)
+    (steam_dir / "eldenring.exe").write_bytes(b"MZ")
     steam_game = Game(
         id="pc-steam-1245620",
         title="ELDEN RING",
