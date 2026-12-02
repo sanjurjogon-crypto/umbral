@@ -600,6 +600,17 @@ def _profile_for_rom(path: Path, profiles: list[EmulatorProfile]) -> EmulatorPro
     candidates = [profile for profile in profiles if suffix in profile.rom_extensions]
     if not candidates:
         return None
+    # Fritchii (Switch 2) is exclusively for The Legend of Zelda: Ocarina of Time (.nup)
+    filtered: list[EmulatorProfile] = []
+    for profile in candidates:
+        if profile.key == "fritchii":
+            stem = path.stem.lower()
+            if suffix != ".nup" or "ocarina" not in stem:
+                continue
+        filtered.append(profile)
+    candidates = filtered
+    if not candidates:
+        return None
     if suffix in AMBIGUOUS_EXTENSIONS:
         system_key = rom_system(path)
         if system_key is None or not validate_rom(path, system_key):

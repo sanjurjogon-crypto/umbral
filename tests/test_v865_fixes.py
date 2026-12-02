@@ -520,9 +520,9 @@ def test_strict_routes_emulator_compatibility_and_standalone_exe(
     from umbral.standalone import discover_standalone_games
     import umbral.stores as stores
 
-    # 1. Compatibility memory exists for emulators
+    # 1. Compatibility memory exists for emulators; Fritchii only accepts .nup (Ocarina of Time)
     assert ".cci" in EMULATOR_COMPATIBLE_EXTENSIONS["azahar"]
-    assert ".nsp" in EMULATOR_COMPATIBLE_EXTENSIONS["fritchii"]
+    assert EMULATOR_COMPATIBLE_EXTENSIONS["fritchii"] == (".nup",)
     assert ".iso" in EMULATOR_COMPATIBLE_EXTENSIONS["rpcs3"]
     assert ".rvz" in EMULATOR_COMPATIBLE_EXTENSIONS["dolphin"]
 
@@ -607,8 +607,64 @@ def test_strict_routes_emulator_compatibility_and_standalone_exe(
     util_dir.mkdir(parents=True)
     (util_dir / "7zG.exe").write_bytes(b"MZ" + b"\x00" * 300_000)
 
+    aw_dir = games_dir / "AlternateWatch_5_1" / "AlternateWatch_5_1" / "Windows"
+    (aw_dir / "Engine").mkdir(parents=True)
+    (aw_dir / "AlternateWatch" / "Binaries" / "Win64").mkdir(parents=True)
+    (aw_dir / "AlternateWatch" / "Binaries" / "Win64" / "AlternateWatch-Win64-Shipping.exe").write_bytes(
+        b"MZ" + b"\x00" * 300_000
+    )
+
     found = discover_standalone_games(roots_override=[games_dir], include_steam=False)
     titles = [c.title for c in found]
     assert "Routine" in titles
+    assert "AlternateWatch" in titles
     assert "7zG" not in titles
+
+    # 5. Fritchii only matches Ocarina of Time (.nup), never Hollow Knight (.nsp)
+    from umbral.detect import _profile_for_rom
+    from umbral.profiles import PROFILE_BY_KEY
+    fritchii = PROFILE_BY_KEY["fritchii"]
+    assert _profile_for_rom(tmp_path / "Hollow Knight [0100633007D48000][v0].nsp", [fritchii]) is None
+    assert _profile_for_rom(tmp_path / "The Legend of Zelda Ocarina of Time.nup", [fritchii]) == fritchii
+
+    # 6. Playtime and custom backdrops persist in version-independent data_dir and restore on merge
+    data_root = tmp_path / "UmbralData"
+    monkeypatch.setenv("UMBRAL_DATA_DIR", str(data_root))
+    from umbral.paths import backdrops_dir
+    from umbral.store import Store
+
+    bd = backdrops_dir() / "custom-bg.jpg"
+    bd.write_bytes(b"JPG")
+    st1 = Store()
+    g_orig = Game(
+        id="pc-routine",
+        title="Routine",
+        system="PC",
+        system_key="pc",
+        executable=str(routine_exe),
+        playtime_seconds=3600,
+        sessions=4,
+        last_played="2026-12-02T20:00:00",
+        backdrop=str(bd),
+        source="standalone",
+    )
+    st1.upsert(g_orig)
+    st1.save_library()
+
+    # Simulate new Umbral version with fresh library.json but same version-independent data_dir
+    (data_root / "library.json").unlink()
+    st2 = Store()
+    g_fresh = Game(
+        id="pc-routine",
+        title="Routine",
+        system="PC",
+        system_key="pc",
+        executable=str(routine_exe),
+        source="standalone",
+    )
+    st2.merge_detected([g_fresh])
+    assert st2.games[0].playtime_seconds == 3600
+    assert st2.games[0].sessions == 4
+    assert st2.games[0].backdrop == str(bd)
+
 

@@ -120,6 +120,10 @@ def usage_dir() -> Path:
     return path
 
 
+def playtime_file() -> Path:
+    return usage_dir() / "playtime.json"
+
+
 def usage_file() -> Path:
     return usage_dir() / "estadisticas.json"
 

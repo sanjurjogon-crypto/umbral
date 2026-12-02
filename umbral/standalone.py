@@ -724,13 +724,13 @@ def _looks_like_engine_placeholder(value: str) -> bool:
 def _infer_game_root(exe_parent: Path, engine_root: Path, roots: list[Path]) -> Path:
     if any(_same_path(exe_parent, root) for root in roots):
         return exe_parent
-    if engine_root and not _same_path(engine_root, exe_parent):
-        return engine_root
-    if exe_parent.name.lower() in GENERIC_FOLDERS:
-        candidate = exe_parent.parent
-        if not any(_same_path(candidate, root) for root in roots):
-            return candidate
-    return exe_parent
+    candidate = engine_root if (engine_root and not _same_path(engine_root, exe_parent)) else exe_parent
+    while candidate.name.lower() in GENERIC_FOLDERS:
+        parent = candidate.parent
+        if parent == candidate or any(_same_path(parent, root) for root in roots):
+            break
+        candidate = parent
+    return candidate
 
 
 def _reason(raw: _RawCandidate) -> str:
