@@ -368,6 +368,7 @@ class MainWindow(QMainWindow):
             page.context_requested.connect(self._show_game_menu)
             page.add_requested.connect(self._add_game)
         self.library.backdrop_change_requested.connect(self._pick_game_backdrop)
+        self.home.shelf_requested.connect(self._open_in_shelf)
         self.home.delete_many_requested.connect(self._delete_games_batch)
         self.health.rescan_requested.connect(self._rescan)
         self.health.relink_requested.connect(self._relink_game)
@@ -1357,6 +1358,16 @@ class MainWindow(QMainWindow):
         self.store.save_library()
         self._refresh_all()
         self.toast.show_message(f"«{game.title}» quitado de Umbral.")
+
+    def _open_in_shelf(self, game: Game) -> None:
+        self._navigate("library")
+        self.library._set_view_mode("shelf")
+        if not self.library.canvas.select_game_by_id(game.id):
+            self.library.set_filter("")
+            self.library._set_favorites_filter("")
+            self.library._set_state_filter("")
+            self.library.canvas.select_game_by_id(game.id)
+        self.library.focus_canvas()
 
     def _delete_games_batch(self, games: list[Game]) -> None:
         if not games:

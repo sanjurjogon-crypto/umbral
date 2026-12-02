@@ -970,6 +970,15 @@ class ShelfCanvas(QWidget):
             return self.items[self.index].game
         return None
 
+    def select_game_by_id(self, game_id: str) -> bool:
+        for idx, item in enumerate(self.items):
+            if item.game.id == game_id:
+                self.index = idx
+                self._sync()
+                self._emit_selection()
+                return True
+        return False
+
     def _current_item(self) -> Optional[ShelfItem]:
         if 0 <= self.index < len(self.items):
             return self.items[self.index]

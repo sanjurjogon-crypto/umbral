@@ -146,6 +146,7 @@ def _added_within_days(game: Game, days: int = 3) -> bool:
 class HomePage(QWidget):
     play_requested = Signal(object)
     details_requested = Signal(object)
+    shelf_requested = Signal(object)
     context_requested = Signal(object, object)
     add_requested = Signal()
     backdrop_change_requested = Signal(object)
@@ -156,6 +157,7 @@ class HomePage(QWidget):
         self.store = store
         self._filter = ""
         self._selected_ids: set[str] = set()
+        self._hero_game: Optional[Game] = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
 
@@ -188,6 +190,32 @@ class HomePage(QWidget):
         self.hero.play_requested.connect(self.play_requested)
         self.hero.details_requested.connect(self.details_requested)
         self.body.addWidget(self.hero)
+
+        self._summary_bar = QFrame()
+        self._summary_bar.setObjectName("card")
+        summary_row = QHBoxLayout(self._summary_bar)
+        summary_row.setContentsMargins(16, 10, 16, 10)
+        summary_row.setSpacing(14)
+        self._summary_label = QLabel("")
+        self._summary_label.setObjectName("muted")
+        self._summary_label.setWordWrap(True)
+        summary_row.addWidget(self._summary_label, 1)
+        self.view_3d_button = UmbralButton("Ver en 3D", icon_name="flip", icon_size=14)
+        self.view_3d_button.setObjectName("ghost")
+        self.view_3d_button.setCursor(Qt.PointingHandCursor)
+        self.view_3d_button.setToolTip("Abrir este juego en la Estantería 3D")
+        self.view_3d_button.refresh_icon()
+        self.view_3d_button.clicked.connect(self._open_hero_in_shelf)
+        summary_row.addWidget(self.view_3d_button)
+        self.surprise_button = UmbralButton("Sorpréndeme", icon_name="play", icon_size=14)
+        self.surprise_button.setObjectName("primary")
+        self.surprise_button.setCursor(Qt.PointingHandCursor)
+        self.surprise_button.setToolTip("Elegir un juego al azar (prioriza Sin jugar y En curso)")
+        self.surprise_button.refresh_icon()
+        self.surprise_button.clicked.connect(self.surprise_me)
+        summary_row.addWidget(self.surprise_button)
+        self._summary_bar.hide()
+        self.body.addWidget(self._summary_bar)
 
         self.rows = QVBoxLayout()
         self.rows.setSpacing(22)
@@ -235,7 +263,9 @@ class HomePage(QWidget):
         if self._filter:
             games = [game for game in games if game.system_key == self._filter]
         featured = self._featured(games)
+        self._hero_game = featured
         self.hero.set_game(featured)
+        self._update_summary_bar(games)
 
         # Keep featured game in all listed rows so console submenus and shelves stay complete
         recent = sorted(
@@ -292,6 +322,49 @@ class HomePage(QWidget):
 
     def current_filter(self) -> str:
         return self._filter
+
+    def _update_summary_bar(self, games: list[Game]) -> None:
+        if not games:
+            self._summary_bar.hide()
+            return
+        total = len(games)
+        hours = sum(max(0, int(g.playtime_seconds)) for g in games) / 3600.0
+        playing = sum(1 for g in games if g.state == "playing")
+        completed = sum(1 for g in games if g.state == "finished")
+        favs = sum(1 for g in games if g.favorite)
+        hours_txt = f"{hours:.1f} h" if hours >= 0.1 else "0 h"
+        self._summary_label.setText(
+            f"{total} juegos  ·  {hours_txt} jugadas  ·  {playing} en curso  ·  "
+            f"{completed} terminados  ·  {favs} favoritos"
+        )
+        self.view_3d_button.setEnabled(self._hero_game is not None)
+        self.surprise_button.setEnabled(total > 0)
+        self._summary_bar.show()
+
+    def _open_hero_in_shelf(self) -> None:
+        if self._hero_game is not None:
+            self.shelf_requested.emit(self._hero_game)
+
+    def surprise_me(self) -> Optional[Game]:
+        import random
+
+        games = self.store.games
+        if self._filter:
+            games = [game for game in games if game.system_key == self._filter]
+        if not games:
+            return None
+        current_id = self._hero_game.id if self._hero_game is not None else ""
+        pool = [g for g in games if g.state in ("unplayed", "playing") and g.id != current_id]
+        if not pool:
+            pool = [g for g in games if g.id != current_id] or list(games)
+        chosen = random.choice(pool)
+        self._hero_game = chosen
+        self.hero.set_game(chosen)
+        self.view_3d_button.setEnabled(True)
+        from .sfx import play_ui_sound
+
+        play_ui_sound("step")
+        return chosen
 
     def _featured(self, games: list[Game]) -> Optional[Game]:
         if not games:
