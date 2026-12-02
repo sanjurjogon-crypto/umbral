@@ -414,3 +414,39 @@ def test_open_case_3d_media_and_shelf_toggle() -> None:
     canvas.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
     assert canvas.is_case_open() is False
     canvas.deleteLater()
+
+
+def test_home_summary_bar_surprise_me_and_view_in_3d() -> None:
+    from umbral.ui.pages import HomePage
+    from umbral.ui.shelf import ShelfCanvas
+
+    _app()
+    store = Store()
+    g1 = Game(id="g1", title="Done Game", system="PS2", system_key="ps2", progress="finished", playtime_seconds=7200, last_played="2026-12-01T10:00:00")
+    g2 = Game(id="g2", title="Backlog Gem", system="Switch", system_key="switch", favorite=True)
+    store.games = [g1, g2]
+
+    home = HomePage(store)
+    home.refresh()
+    txt = home._summary_label.text()
+    assert "2 juegos" in txt
+    assert "2.0 h jugadas" in txt
+    assert "1 terminados" in txt
+    assert "1 favoritos" in txt
+
+    chosen = home.surprise_me()
+    assert chosen is not None and chosen.id == "g2"
+
+    seen: list[str] = []
+    home.shelf_requested.connect(lambda g: seen.append(g.id))
+    home._open_hero_in_shelf()
+    assert seen == ["g2"]
+
+    canvas = ShelfCanvas()
+    canvas.set_games([g1, g2])
+    assert canvas.select_game_by_id("g2") is True
+    assert canvas.current_game() is not None and canvas.current_game().id == "g2"
+    assert canvas.select_game_by_id("missing") is False
+
+    home.deleteLater()
+    canvas.deleteLater()
