@@ -450,3 +450,61 @@ def test_home_summary_bar_surprise_me_and_view_in_3d() -> None:
 
     home.deleteLater()
     canvas.deleteLater()
+
+
+def test_v878_ux_controls_plain_home_and_fullscreen_sidebar() -> None:
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from umbral.ui.main_window import MainWindow
+    from umbral.ui.pages import HomePage
+    from umbral.ui.shelf import ShelfCanvas
+    from umbral.ui.widgets import GameCard
+
+    _app()
+    store = Store()
+    g1 = Game(id="g1", title="Super Mario 3D Land", system="Nintendo 3DS", system_key="3ds")
+    store.games = [g1]
+
+    home = HomePage(store)
+    home.refresh()
+    cards = home.findChildren(GameCard)
+    assert cards and cards[0].cover._plain_cover is True
+    home.deleteLater()
+
+    canvas = ShelfCanvas()
+    canvas.resize(1200, 720)
+    canvas.set_games([g1])
+    launched: list[str] = []
+    canvas.activated.connect(lambda g: launched.append(g.id))
+
+    # Hover must not tilt
+    mv = QMouseEvent(QMouseEvent.MouseMove, QPointF(620, 360), Qt.NoButton, Qt.NoButton, Qt.NoModifier)
+    canvas.mouseMoveEvent(mv)
+    assert canvas._tilt_x == 0.0 and canvas._tilt_y == 0.0
+
+    # Left click on selected closed case launches game
+    pr = QMouseEvent(QMouseEvent.MouseButtonPress, QPointF(600, 360), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    rl = QMouseEvent(QMouseEvent.MouseButtonRelease, QPointF(600, 360), Qt.LeftButton, Qt.NoButton, Qt.NoModifier)
+    canvas.mousePressEvent(pr)
+    canvas.mouseReleaseEvent(rl)
+    assert launched == ["g1"]
+
+    # Open case keeps media seated until left click on right/media half
+    canvas.set_case_open(True)
+    assert canvas.is_media_pulled() is False
+    pr2 = QMouseEvent(QMouseEvent.MouseButtonPress, QPointF(660, 360), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    rl2 = QMouseEvent(QMouseEvent.MouseButtonRelease, QPointF(660, 360), Qt.LeftButton, Qt.NoButton, Qt.NoModifier)
+    canvas.mousePressEvent(pr2)
+    canvas.mouseReleaseEvent(rl2)
+    assert canvas.is_media_pulled() is True
+    canvas.deleteLater()
+
+    win = MainWindow()
+    win.toggle_fullscreen_mode()
+    assert win._fullscreen_mode is True
+    assert win.sidebar.isVisibleTo(win) is True or win._sidebar_width > 0
+    win.toggle_fullscreen_mode()
+    assert win._fullscreen_mode is False
+    assert win.isMinimized() is False
+    win.close()
+    win.deleteLater()

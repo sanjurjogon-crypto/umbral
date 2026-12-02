@@ -597,9 +597,9 @@ def _resolve_online(game: Game) -> dict | None:
     return None
 
 
-UPSCALE_MIN_WIDTH = 750
-UPSCALE_MIN_HEIGHT = 1000
-UPSCALE_MAX_EDGE = 1400
+UPSCALE_MIN_WIDTH = 900
+UPSCALE_MIN_HEIGHT = 1200
+UPSCALE_MAX_EDGE = 1800
 
 
 def upscale_cover_bytes(
@@ -634,7 +634,7 @@ def upscale_cover_bytes(
             else:
                 if sharpened.mode != "RGB":
                     sharpened = sharpened.convert("RGB")
-                sharpened.save(buffer, format="JPEG", quality=92, optimize=True)
+                sharpened.save(buffer, format="JPEG", quality=95, optimize=True)
             result = buffer.getvalue()
             return result if len(result) >= 512 else payload
     except (OSError, ValueError, UnidentifiedImageError):

@@ -87,6 +87,7 @@ class MainWindow(QMainWindow):
         self._prune_after_detect = False
         self._fullscreen_mode = False
         self._pre_fullscreen_collapsed = False
+        self._pre_fullscreen_maximized = False
         style_key = str(self.store.settings.get("style", "souls"))
         set_active(style_key)
         set_reduced_motion(bool(self.store.settings.get("reduce_animations", False)))
@@ -457,6 +458,9 @@ class MainWindow(QMainWindow):
         self.gamepad.back.connect(self._gamepad_back)
         self.gamepad.flip_requested.connect(self._gamepad_flip)
         self.gamepad.zoom_requested.connect(self._gamepad_zoom)
+        self.gamepad.open_case_requested.connect(self._gamepad_open_case)
+        self.gamepad.details_requested.connect(self._gamepad_details)
+        self.gamepad.sidebar_requested.connect(self._gamepad_toggle_sidebar_focus)
         self.gamepad.favorite_requested.connect(self._gamepad_favorite)
         self.gamepad.prev_system.connect(lambda: self._gamepad_cycle_system(-1))
         self.gamepad.next_system.connect(lambda: self._gamepad_cycle_system(1))
@@ -476,19 +480,16 @@ class MainWindow(QMainWindow):
         height = root.height() if root is not None and root.height() > 0 else self.height()
         self.stack.setGeometry(0, 0, width, height)
         sidebar_x = self._sidebar_width - self._sidebar_expanded_width
-        self.sidebar.setVisible((not self._fullscreen_mode) and self._sidebar_width > 0)
+        self.sidebar.setVisible(self._sidebar_width > 0)
         self.sidebar.setGeometry(sidebar_x, 0, self._sidebar_expanded_width, height)
-        self.topbar.setVisible(not self._fullscreen_mode)
+        self.topbar.setVisible(True)
         self.topbar.setGeometry(
             self._sidebar_width, 0, max(0, width - self._sidebar_width), self._topbar_height
         )
         self.sidebar.raise_()
         self.topbar.raise_()
         if hasattr(self, "_fs_exit_btn"):
-            self._fs_exit_btn.setVisible(self._fullscreen_mode)
-            if self._fullscreen_mode:
-                self._fs_exit_btn.setGeometry(max(12, width - 52), 16, 36, 36)
-                self._fs_exit_btn.raise_()
+            self._fs_exit_btn.setVisible(False)
         if hasattr(self, "_gamepad_bar") and self._gamepad_bar.isVisible():
             self._gamepad_bar.adjustSize()
             bar_w = min(width - 40, self._gamepad_bar.sizeHint().width())
@@ -740,11 +741,6 @@ class MainWindow(QMainWindow):
         if key == mykey:
             return
         self._notice_key = key
-        names = ", ".join(item.path.name for item in fresh[:2])
-        extra = f" y {len(fresh) - 2} más" if len(fresh) > 2 else ""
-        self.toast.show_message(
-            f"Descarga detectada: {names}{extra}. Búscala en «Buscar juegos».", 6000
-        )
 
     def _start_detect(
         self,
@@ -1266,7 +1262,8 @@ class MainWindow(QMainWindow):
         if self._closing:
             return
         if source == "steam" or (process is not None and process.poll() is None):
-            self.close()
+            if not self.isMinimized():
+                self.showMinimized()
 
     def _cleanup_watcher(self, watcher: ProcessWatcher) -> None:
         if watcher in self.watchers:
@@ -1315,10 +1312,14 @@ class MainWindow(QMainWindow):
             self._announce_update(info)
 
     def _on_process_finished(self, game_id: str, code: int, seconds: int, log_path: Path) -> None:
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen" and self.isMinimized():
+            self.showNormal()
+            self.raise_()
+            self.activateWindow()
         game = self.store.get(game_id)
         if game is None:
             return
-        if seconds >= 5:
+        if seconds >= 1:
             game.touch_play(seconds)
             self.store.save_library()
             self._refresh_all()
@@ -1508,12 +1509,10 @@ class MainWindow(QMainWindow):
             game.backdrop = ""
             self.library.canvas._backdrop_cache.clear()
             self._save_and_refresh()
-            self.toast.show_message("Fondo restaurado.")
         elif dialog.selected_path:
             game.backdrop = dialog.selected_path
             self.library.canvas._backdrop_cache.clear()
             self._save_and_refresh()
-            self.toast.show_message("Fondo actualizado.")
 
     def _open_game_folder(self, game: Game) -> None:
         candidates: list[str] = []
@@ -2191,13 +2190,12 @@ class MainWindow(QMainWindow):
             self.library.canvas.set_chrome_animating(False)
         self._fullscreen_mode = not self._fullscreen_mode
         if self._fullscreen_mode:
+            self._pre_fullscreen_maximized = self.isMaximized()
             self._pre_fullscreen_collapsed = self._sidebar_collapsed
-            self._sidebar_collapsed = True
-            self._sidebar_width = 0
-            self._topbar_height = 0
-            if self._current_page_key not in ("library", "favorites"):
-                self._navigate("library")
-            self.library.set_chrome_insets(0, 0)
+            self._sync_sidebar_toggle()
+            for padded_page in (self.home, self.stats, self.health, self.settings_page):
+                padded_page.setContentsMargins(self._sidebar_width, self._topbar_height, 0, 0)
+            self.library.set_chrome_insets(self._sidebar_width, self._topbar_height)
             self._refresh_gamepad_bar()
             if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
                 self.showFullScreen()
@@ -2212,7 +2210,12 @@ class MainWindow(QMainWindow):
             self.library.set_chrome_insets(self._sidebar_width, self._topbar_height)
             self._refresh_gamepad_bar()
             if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
-                self.showNormal()
+                if self._pre_fullscreen_maximized:
+                    self.showMaximized()
+                else:
+                    self.showNormal()
+                self.raise_()
+                self.activateWindow()
         self._layout_chrome()
 
     def _refresh_gamepad_bar(self) -> None:
@@ -2222,13 +2225,13 @@ class MainWindow(QMainWindow):
         family = self.gamepad.device_family() if hasattr(self, "gamepad") else "xbox"
         if family == "ps":
             text = (
-                "✕ Jugar/Elegir   ·   ○ Menú/Atrás   ·   △ Girar   ·   □ Acercar   ·   "
-                "Stick der. Rotar/Sinopsis   ·   L1/R1 Sistema   ·   Options Pantalla completa"
+                "✕ Jugar/Sacar   ·   ○ Atrás   ·   □ Abrir caja   ·   △ Girar 180°   ·   "
+                "L1/R1 ±5   ·   L2 Zoom   ·   R2 Detalles   ·   Share Sidebar   ·   Options Pantalla completa"
             )
         else:
             text = (
-                "A Jugar/Elegir   ·   B Menú/Atrás   ·   Y Girar   ·   X Acercar   ·   "
-                "Stick der. Rotar/Sinopsis   ·   LB/RB Sistema   ·   Start Pantalla completa"
+                "A Jugar/Sacar   ·   B Atrás   ·   X Abrir caja   ·   Y Girar 180°   ·   "
+                "LB/RB ±5   ·   LT Zoom   ·   RT Detalles   ·   Back Sidebar   ·   Start Pantalla completa"
             )
         self._gp_hint.setText(text)
         if hasattr(self, "_gp_exit_btn"):
@@ -2458,6 +2461,9 @@ class MainWindow(QMainWindow):
                 fw.click()
             return
         if self._current_page_key in ("library", "favorites") and self.library._view_mode == "shelf":
+            if self.library.canvas.is_case_open():
+                self.library.canvas.toggle_media_pulled()
+                return
             game = self.library.canvas.current_game()
             if game is not None:
                 self._play(game)
@@ -2498,6 +2504,36 @@ class MainWindow(QMainWindow):
         if self._current_page_key in ("library", "favorites") and self.library._view_mode == "shelf":
             self.library.canvas.toggle_back_zoom()
 
+    def _gamepad_open_case(self) -> None:
+        if QApplication.activeModalWidget() is not None:
+            return
+        if self._current_page_key in ("library", "favorites") and self.library._view_mode == "shelf":
+            self.library.canvas.toggle_case_open()
+
+    def _gamepad_details(self) -> None:
+        if QApplication.activeModalWidget() is not None:
+            return
+        if self._current_page_key in ("library", "favorites") and self.library._view_mode == "shelf":
+            game = self.library.canvas.current_game()
+            if game is not None:
+                self._details(game)
+
+    def _gamepad_toggle_sidebar_focus(self) -> None:
+        if QApplication.activeModalWidget() is not None:
+            return
+        if self._sidebar_collapsed:
+            self._toggle_sidebar()
+            self._focus_sidebar()
+            return
+        if self._sidebar_has_focus():
+            page = self._active_page_widget()
+            if page is self.library:
+                self.library.focus_canvas()
+            else:
+                self._move_focus_in(page, 1, 0)
+        else:
+            self._focus_sidebar()
+
     def _gamepad_right_stick(self, rx: float, ry: float) -> None:
         if QApplication.activeModalWidget() is not None:
             return
@@ -2524,6 +2560,14 @@ class MainWindow(QMainWindow):
                 )
 
     def _gamepad_cycle_system(self, delta: int) -> None:
+        if QApplication.activeModalWidget() is not None:
+            return
+        if self._sidebar_has_focus():
+            self._gamepad_step_sidebar(delta)
+            return
+        if self._current_page_key in ("library", "favorites") and self.library._view_mode == "shelf":
+            self.library.canvas.step(delta * 5)
+            return
         keys = [""] + [key for key, _lbl, _cnt in self.store.systems()]
         if not keys:
             return
@@ -2541,7 +2585,7 @@ class MainWindow(QMainWindow):
         for watcher in list(self.watchers):
             if watcher.isRunning():
                 elapsed = watcher.elapsed_seconds()
-                if elapsed >= 5:
+                if elapsed >= 1:
                     target = self.store.get(watcher.game_id)
                     if target is not None:
                         target.touch_play(elapsed)

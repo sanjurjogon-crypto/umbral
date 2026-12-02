@@ -102,8 +102,8 @@ def test_shelf_canvas_renders_mixed_cases_tilt_and_badges(tmp_path: Path) -> Non
         Qt.NoModifier,
     )
     canvas.mouseMoveEvent(move)
-    assert canvas._tilt_target_x > 0.0
-    assert canvas._tilt_target_y < 0.0
+    assert canvas._tilt_target_x == 0.0
+    assert canvas._tilt_target_y == 0.0
 
     canvas.leaveEvent(QEvent(QEvent.Leave))
     assert canvas._tilt_target_x == 0.0
