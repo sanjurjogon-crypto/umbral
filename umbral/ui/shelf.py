@@ -901,6 +901,14 @@ class ShelfCanvas(QWidget):
         painter.restore()
 
     def _step_tilt(self) -> None:
+        if is_reduced_motion():
+            self._tilt_x = 0.0
+            self._tilt_y = 0.0
+            self._tilt_target_x = 0.0
+            self._tilt_target_y = 0.0
+            self._tilt_timer.stop()
+            self.update()
+            return
         dx = self._tilt_target_x - self._tilt_x
         dy = self._tilt_target_y - self._tilt_y
         if abs(dx) < 0.008 and abs(dy) < 0.008:
@@ -952,6 +960,7 @@ class ShelfCanvas(QWidget):
         self.index = 0
         self._float = 0.0
         self._target = 0.0
+        self._emit_selection()
         self.update()
 
     def current_game(self) -> Optional[Game]:
@@ -1114,6 +1123,11 @@ class ShelfCanvas(QWidget):
                 self.toggle_back_zoom()
             event.accept()
             return
+        if key == Qt.Key_G and event.modifiers() == Qt.NoModifier:
+            if self.items:
+                self.toggle_flip()
+            event.accept()
+            return
         if key == Qt.Key_O and event.modifiers() == Qt.NoModifier:
             if self.items:
                 self.toggle_case_open()
@@ -1201,21 +1215,29 @@ class ShelfCanvas(QWidget):
                 self._hover_anim.setStartValue(self._hover_lift)
                 self._hover_anim.setEndValue(lift)
                 self._hover_anim.start()
-        if position == self.index and position >= 0:
-            center_x, center_y, cover_w, cover_h, _gap = self._layout()
-            item = self.items[position]
-            half_w = max(1.0, (cover_w * item.profile.w_scale) / 2.0)
-            half_h = max(1.0, (cover_h * item.profile.h_scale) / 2.0)
-            self._tilt_target_x = max(-1.0, min(1.0, (point.x() - center_x) / half_w))
-            self._tilt_target_y = max(-1.0, min(1.0, (point.y() - center_y) / half_h))
-        else:
+        if is_reduced_motion():
             self._tilt_target_x = 0.0
             self._tilt_target_y = 0.0
-        if not self._tilt_timer.isActive() and (
-            abs(self._tilt_target_x - self._tilt_x) > 0.008
-            or abs(self._tilt_target_y - self._tilt_y) > 0.008
-        ):
-            self._tilt_timer.start()
+            self._tilt_x = 0.0
+            self._tilt_y = 0.0
+            if self._tilt_timer.isActive():
+                self._tilt_timer.stop()
+        else:
+            if position == self.index and position >= 0:
+                center_x, center_y, cover_w, cover_h, _gap = self._layout()
+                item = self.items[position]
+                half_w = max(1.0, (cover_w * item.profile.w_scale) / 2.0)
+                half_h = max(1.0, (cover_h * item.profile.h_scale) / 2.0)
+                self._tilt_target_x = max(-1.0, min(1.0, (point.x() - center_x) / half_w))
+                self._tilt_target_y = max(-1.0, min(1.0, (point.y() - center_y) / half_h))
+            else:
+                self._tilt_target_x = 0.0
+                self._tilt_target_y = 0.0
+            if not self._tilt_timer.isActive() and (
+                abs(self._tilt_target_x - self._tilt_x) > 0.008
+                or abs(self._tilt_target_y - self._tilt_y) > 0.008
+            ):
+                self._tilt_timer.start()
         self.setCursor(Qt.PointingHandCursor if position >= 0 else Qt.ArrowCursor)
         super().mouseMoveEvent(event)
 
@@ -1224,17 +1246,23 @@ class ShelfCanvas(QWidget):
         self._hover_anim.stop()
         if is_reduced_motion():
             self._hover_lift = 0.0
+            self._tilt_target_x = 0.0
+            self._tilt_target_y = 0.0
+            self._tilt_x = 0.0
+            self._tilt_y = 0.0
+            if self._tilt_timer.isActive():
+                self._tilt_timer.stop()
             self.update()
         else:
             self._hover_anim.setStartValue(self._hover_lift)
             self._hover_anim.setEndValue(0.0)
             self._hover_anim.start()
-        self._tilt_target_x = 0.0
-        self._tilt_target_y = 0.0
-        if not self._tilt_timer.isActive() and (
-            abs(self._tilt_x) > 0.008 or abs(self._tilt_y) > 0.008
-        ):
-            self._tilt_timer.start()
+            self._tilt_target_x = 0.0
+            self._tilt_target_y = 0.0
+            if not self._tilt_timer.isActive() and (
+                abs(self._tilt_x) > 0.008 or abs(self._tilt_y) > 0.008
+            ):
+                self._tilt_timer.start()
         super().leaveEvent(event)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - API de Qt
@@ -1744,6 +1772,8 @@ class ShelfCanvas(QWidget):
         return self._back_zoom_target >= 0.5
 
     def set_back_zoom(self, zoomed: bool) -> None:
+        if zoomed and not self.items:
+            return
         target = 1.0 if zoomed else 0.0
         changed = abs(target - self._back_zoom_target) > 0.01
         self._back_zoom_target = target
@@ -1904,6 +1934,11 @@ class ShelfCanvas(QWidget):
         if not self.items:
             return
         target = 0.0 if self._flip_target >= 0.5 else 1.0
+        if target >= 0.5:
+            if self.is_media_pulled():
+                self.set_media_pulled(False)
+            if self.is_case_open():
+                self.set_case_open(False)
         self._flip_target = target
         self._inspect_yaw = 0.0
         self._inspect_pitch = 0.0

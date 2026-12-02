@@ -42,7 +42,7 @@ _CARTRIDGE_PROFILES = frozenset({
     "c64",
 })
 
-_ASSETS_MEDIA_DIR = Path(__file__).resolve().parents[2] / "assets" / "media_templates"
+_ASSETS_MEDIA_DIR = Path(__file__).resolve().parents[1] / "assets" / "media_templates"
 
 
 def media_kind_for_profile(profile_key: str) -> str:
@@ -352,18 +352,28 @@ def cartridge_box_layout(
     """Return real-world (cart_w, cart_h, y_offset) in 3D case units."""
     key = (profile_key or "").strip().lower()
     if key in {"switch", "switch2"}:
-        # 170x105mm case vs 31x21mm tall & narrow game card anchored near bottom-center
-        return (box_w * 0.20, box_h * 0.185, -box_h * 0.22)
+        # 31x21mm tall & narrow game card anchored near bottom-center, independent of case aspect
+        cart_h = box_h * 0.22
+        return (cart_h * (21.0 / 31.0), cart_h, -box_h * 0.22)
     if key == "psvita":
-        # 135x105mm case vs 30x22mm Vita card
-        return (box_w * 0.22, box_h * 0.21, -box_h * 0.08)
+        # 30x22mm Vita card
+        cart_h = box_h * 0.22
+        return (cart_h * (22.0 / 30.0), cart_h, -box_h * 0.08)
     if key in {"3ds", "nds"}:
-        # 136x124mm case vs 35x33mm nearly-square DS/3DS card
-        return (box_w * 0.31, box_w * 0.32, -box_h * 0.04)
+        # 35x33mm square DS/3DS card
+        side = min(box_w, box_h) * 0.31
+        return (side, side, -box_h * 0.04)
     if key in {"amiga", "c64"}:
-        # 3.5" floppy diskette
-        return (box_w * 0.54, box_w * 0.56, 0.0)
-    return (box_w * 0.48, box_w * 0.60, 0.0)
+        # 3.5" floppy diskette (256x320 texture)
+        cart_h = min(box_w * 0.68, box_h * 0.56)
+        return (cart_h * 0.80, cart_h, 0.0)
+    # Retro cartridges (256x320 texture, 0.80 portrait aspect, unstretched)
+    cart_h = box_h * 0.58
+    cart_w = cart_h * 0.80
+    if cart_w > box_w * 0.72:
+        cart_w = box_w * 0.72
+        cart_h = cart_w / 0.80
+    return (cart_w, cart_h, 0.0)
 
 
 def build_tray_image(profile: CaseProfile, box_w: float = 1.0, box_h: float = 1.0) -> QImage:

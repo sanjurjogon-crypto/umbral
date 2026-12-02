@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import os
 import subprocess
+import threading
 from ctypes import wintypes
 from typing import Optional
 
@@ -45,28 +46,31 @@ if os.name == "nt":
 
 
 class JobHandle:
-    def __init__(self, handle: int) -> None:
+    def __init__(self, handle: Optional[int]) -> None:
         self._handle: Optional[int] = handle
+        self._lock = threading.Lock()
 
     def active_processes(self) -> int:
-        if not self._handle:
-            return 0
-        info = _BasicAccounting()
-        ok = _kernel32.QueryInformationJobObject(
-            self._handle,
-            _JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION,
-            ctypes.byref(info),
-            ctypes.sizeof(info),
-            None,
-        )
-        if not ok:
-            return 0
-        return int(info.ActiveProcesses)
+        with self._lock:
+            if not self._handle:
+                return 0
+            info = _BasicAccounting()
+            ok = _kernel32.QueryInformationJobObject(
+                self._handle,
+                _JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION,
+                ctypes.byref(info),
+                ctypes.sizeof(info),
+                None,
+            )
+            if not ok:
+                return 0
+            return int(info.ActiveProcesses)
 
     def close(self) -> None:
-        if self._handle:
-            _kernel32.CloseHandle(self._handle)
-            self._handle = None
+        with self._lock:
+            if self._handle:
+                _kernel32.CloseHandle(self._handle)
+                self._handle = None
 
 
 def create_job_for_process(process: subprocess.Popen) -> JobHandle | None:
@@ -92,7 +96,11 @@ def create_job_for_process(process: subprocess.Popen) -> JobHandle | None:
     return JobHandle(job)
 
 
-def wait_for_job(job: JobHandle | None, timeout: float = 12 * 3600) -> None:
+def wait_for_job(
+    job: JobHandle | None,
+    timeout: float = 12 * 3600,
+    stop_event: threading.Event | None = None,
+) -> None:
     if job is None:
         return
     import time
@@ -100,8 +108,13 @@ def wait_for_job(job: JobHandle | None, timeout: float = 12 * 3600) -> None:
     started = time.monotonic()
     try:
         while job.active_processes() > 0:
+            if stop_event is not None and stop_event.is_set():
+                break
             if time.monotonic() - started > timeout:
                 break
-            time.sleep(0.5)
+            if stop_event is not None:
+                stop_event.wait(0.5)
+            else:
+                time.sleep(0.5)
     finally:
         job.close()

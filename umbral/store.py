@@ -440,7 +440,7 @@ class Store:
             if fresh.rom_path:
                 if _path_key(fresh.rom_path) in hidden_paths:
                     continue
-            elif fresh.system_key in {"pc", "ports"}:
+            elif fresh.system_key in {"pc", "ports"} and fresh.executable:
                 if _path_key(fresh.executable) in hidden_paths:
                     continue
             if (
@@ -484,9 +484,12 @@ class Store:
                         if fresh.system_key:
                             twin.system_key = fresh.system_key
                             twin.system = fresh.system
-                        twin.description = fresh.description
-                        twin.year = fresh.year
-                        twin.genre = fresh.genre
+                        if fresh.description:
+                            twin.description = fresh.description
+                        if fresh.year is not None:
+                            twin.year = fresh.year
+                        if fresh.genre:
+                            twin.genre = fresh.genre
                     else:
                         if not twin.description:
                             twin.description = fresh.description
@@ -518,7 +521,12 @@ class Store:
                     elif name == "emulator" and not current:
                         existing.emulator = fresh.emulator
                     continue
-                setattr(existing, name, getattr(fresh, name))
+                fresh_val = getattr(fresh, name)
+                if name in {"description", "genre"} and not fresh_val:
+                    continue
+                if name == "year" and fresh_val is None:
+                    continue
+                setattr(existing, name, fresh_val)
 
     def systems(self) -> list[tuple[str, str, int]]:
         counts: dict[str, tuple[str, int]] = {}

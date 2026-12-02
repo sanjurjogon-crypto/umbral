@@ -300,11 +300,17 @@ def _download_once(
         raise UpdateError("La descarga quedó incompleta.")
     with temporary.open("rb") as handle:
         header = handle.read(4)
-        valid = header[:2] == b"MZ" if is_pe else header == b"\x7fELF"
+        is_zip = sys.platform == "darwin" and target.suffix.lower() == ".zip"
+        if is_pe:
+            valid = header[:2] == b"MZ"
+        elif is_zip:
+            valid = header == b"PK\x03\x04"
+        else:
+            valid = header == b"\x7fELF"
         if not valid:
             raise UpdateError("El archivo descargado no es un ejecutable válido.")
     os.replace(temporary, target)
-    if not is_pe:
+    if not is_pe and not is_zip:
         try:
             os.chmod(target, 0o755)
         except OSError:
@@ -353,8 +359,15 @@ def download_update(
         raise UpdateError("La dirección de descarga no es válida.")
     if info.sha_url and not _is_trusted_github_url(info.sha_url):
         raise UpdateError("La dirección de la firma no es válida.")
-    is_pe = info.asset_name.lower().endswith(".exe")
-    suffix = ".exe" if is_pe else "-linux"
+    asset_name = info.asset_name.lower()
+    is_pe = asset_name.endswith(".exe")
+    is_zip = sys.platform == "darwin" and asset_name.endswith(".zip")
+    if is_pe:
+        suffix = ".exe"
+    elif is_zip:
+        suffix = ".zip"
+    else:
+        suffix = "-linux"
     target = update_dir() / f"Umbral-{slug_version(info.version)}{suffix}"
     for old in update_dir().glob(f"Umbral-*{suffix}"):
         if old != target:

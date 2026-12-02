@@ -7,6 +7,7 @@ import time
 from typing import Optional
 
 from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtWidgets import QApplication
 
 # XInput button masks
 XINPUT_DPAD_UP = 0x0001
@@ -372,7 +373,12 @@ class GamepadWatcher(QObject):
             self._timer.setInterval(24 if now_connected else 250)
 
         parent = self.parent()
-        if parent is not None and hasattr(parent, "isActiveWindow") and not parent.isActiveWindow():
+        if (
+            parent is not None
+            and hasattr(parent, "isActiveWindow")
+            and not parent.isActiveWindow()
+            and QApplication.activeModalWidget() is None
+        ):
             self._prev_buttons = 0
             self._repeat_dir = ""
             return
