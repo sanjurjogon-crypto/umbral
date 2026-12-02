@@ -1,2 +1,9 @@
-__version__ = "8.80.0"
+__version__ = "v.102"
+
+
+def format_version(version: str = __version__) -> str:
+    text = str(version or "").strip()
+    if not text:
+        return ""
+    return text if text.lower().startswith("v") else f"v{text}"
 __app_name__ = "Umbral"

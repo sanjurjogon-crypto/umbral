@@ -635,6 +635,32 @@ def _engine_info(folder: Path) -> tuple[str, int, Path]:
         if any(name.endswith(".pck") for name in names):
             markers.append("Godot")
             score += 2
+        if (
+            "nw.dll" in names
+            or "rpg_rt.exe" in names
+            or any(name.startswith("game.rgss") for name in names)
+            or ("www" in names and names["www"].is_dir() and ("nw.pak" in names or "icudtl.dat" in names))
+        ):
+            markers.append("RPG Maker")
+            score += 2
+        if "renpy" in names and names["renpy"].is_dir() and ("game" in names or "lib" in names):
+            markers.append("Ren'Py")
+            score += 2
+        if "data.win" in names or "audiogroup1.dat" in names:
+            markers.append("GameMaker")
+            score += 2
+        if "love.dll" in names or any(name.endswith(".love") for name in names):
+            markers.append("LÖVE")
+            score += 2
+        if (
+            "resources" in names
+            and names["resources"].is_dir()
+            and ((root / "resources" / "app.asar").is_file() or (root / "resources" / "app").is_dir())
+            and "steam_api64.dll" not in names
+        ):
+            # Electron app: give mild signal (+1) so online verification decides
+            markers.append("Electron")
+            score += 1
         if "steam_api64.dll" in names or "steam_api.dll" in names or "steam_appid.txt" in names:
             markers.append("Steam")
             score += 1
@@ -848,6 +874,14 @@ def discover_standalone_games(
             excluded_dirs.append(path.resolve())
     if include_steam:
         excluded_dirs.extend(steam_roots())
+        try:
+            from .stores import _launcher_installed_locations, epic_install_roots, gog_roots
+
+            excluded_dirs.extend(epic_install_roots())
+            excluded_dirs.extend(_launcher_installed_locations())
+            excluded_dirs.extend(gog_roots())
+        except Exception:
+            pass
 
     grouped: dict[str, _RawCandidate] = {}
     for executable in _walk_executables(roots, excluded_dirs):
@@ -857,7 +891,9 @@ def discover_standalone_games(
         if _is_excluded_exe(executable.name):
             continue
         parts = {part.lower() for part in executable.parts}
-        if parts & {"system32", "syswow64", "winsxs", "driverstore"}:
+        if parts & {"system32", "syswow64", "winsxs", "driverstore", "epic online services", "eosbootstrapper"}:
+            continue
+        if ("epic games" in parts and "launcher" in parts) or ("discord" in parts and "common files" in parts):
             continue
         if _installer_folder(executable) and "videojuegos" not in parts:
             continue

@@ -148,9 +148,12 @@ def _folder_has_game_content(folder: Path) -> bool:
     base_parts = len(folder.parts)
     for dirpath, dirnames, filenames in os.walk(folder, topdown=True, onerror=lambda _e: None):
         depth = len(Path(dirpath).parts) - base_parts
-        if depth >= 3:
+        if depth >= 4:
             dirnames[:] = []
         for name in filenames:
+            lower = name.lower()
+            if os.name == "nt" and not lower.endswith((".exe", ".bat", ".cmd", ".lnk")):
+                continue
             try:
                 if (Path(dirpath) / name).stat().st_size > 0:
                     return True
@@ -178,6 +181,13 @@ def steam_games() -> list[Game]:
             app_id = _acf_value(text, "appid")
             name = _acf_value(text, "name")
             install_dir = _acf_value(text, "installdir")
+            state_flags = _acf_value(text, "StateFlags")
+            if state_flags:
+                try:
+                    if (int(state_flags) & 4) == 0:
+                        continue
+                except ValueError:
+                    pass
             if not app_id or not name or not install_dir:
                 continue
             if _is_steam_tool(name):

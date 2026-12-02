@@ -11,8 +11,11 @@ from . import __version__
 from .models import Game, now_iso
 from .paths import (
     backdrops_dir,
+    backups_dir,
     covers_dir,
+    data_dir,
     library_file,
+    manuals_dir,
     path_key as _path_key,
     playtime_file,
     settings_file,
@@ -202,29 +205,26 @@ class Store:
                 else:
                     game.backdrop = ""
                 changed = True
+            if game.manual_path and not Path(game.manual_path).is_file():
+                migrated_manual = manuals_dir() / Path(game.manual_path).name
+                if migrated_manual.is_file():
+                    game.manual_path = str(migrated_manual)
+                    changed = True
         saved_playtime, _ = _read_json(playtime_file(), {})
         if isinstance(saved_playtime, dict):
             for game in self.games:
-                entry = saved_playtime.get(game.id)
-                if not isinstance(entry, dict):
-                    continue
-                pt = int(entry.get("playtime_seconds") or 0)
-                sess = int(entry.get("sessions") or 0)
-                lp = str(entry.get("last_played") or "")
-                if pt > game.playtime_seconds:
-                    game.playtime_seconds = pt
+                if self._restore_playtime_for(game, saved_playtime):
                     changed = True
-                if sess > game.sessions:
-                    game.sessions = sess
-                    changed = True
-                if lp and lp > (game.last_played or ""):
-                    game.last_played = lp
-                    changed = True
-                if not game.backdrop and entry.get("backdrop"):
-                    bp = backdrops_dir() / Path(str(entry["backdrop"])).name
-                    if bp.is_file():
-                        game.backdrop = str(bp)
-                        changed = True
+        last_ver = str(self.settings.get("last_app_version") or "").strip()
+        if last_ver != __version__:
+            if self.games:
+                try:
+                    safe_ver = "".join(ch if ch.isalnum() or ch in ".-_" else "_" for ch in __version__)
+                    self.export_library(backups_dir() / f"pre-{safe_ver}.json")
+                except OSError:
+                    pass
+            self.settings["last_app_version"] = __version__
+            self.save_settings()
         kept: list[Game] = []
         removed = 0
         hidden = {str(item) for item in self.settings.get("hidden_games", [])}
@@ -264,11 +264,20 @@ class Store:
         if changed:
             self.save_library()
 
+    @staticmethod
+    def _title_backup_key(game: Game) -> str:
+        import re as _re
+        norm = _re.sub(r"[^a-z0-9]+", "", (game.title or "").lower())
+        return f"by_title::{norm}::{game.system_key}" if norm else ""
+
     def _restore_playtime_for(self, game: Game, saved: dict[str, Any] | None = None) -> bool:
         if saved is None:
             raw, _ = _read_json(playtime_file(), {})
             saved = raw if isinstance(raw, dict) else {}
         entry = saved.get(game.id)
+        if not isinstance(entry, dict):
+            tkey = self._title_backup_key(game)
+            entry = saved.get(tkey) if tkey else None
         if not isinstance(entry, dict):
             return False
         changed = False
@@ -306,7 +315,7 @@ class Store:
         for game in self.games:
             if game.playtime_seconds > 0 or game.sessions > 0 or game.backdrop or game.cover:
                 prev = snapshot.get(game.id, {})
-                snapshot[game.id] = {
+                record = {
                     "title": game.title,
                     "system_key": game.system_key,
                     "playtime_seconds": max(game.playtime_seconds, int(prev.get("playtime_seconds") or 0)),
@@ -315,6 +324,10 @@ class Store:
                     "backdrop": game.backdrop or str(prev.get("backdrop") or ""),
                     "cover": game.cover or str(prev.get("cover") or ""),
                 }
+                snapshot[game.id] = record
+                tkey = self._title_backup_key(game)
+                if tkey:
+                    snapshot[tkey] = record
         try:
             _write_json(playtime_file(), snapshot)
         except OSError:
@@ -338,6 +351,60 @@ class Store:
             json.dump(payload, handle, ensure_ascii=False, indent=2)
         os.replace(temporary, target)
         return target
+
+    def export_full_zip(self, destination: Path) -> Path:
+        import zipfile
+
+        target = Path(destination)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        root = data_dir()
+        tmp = target.with_name(target.name + ".tmp")
+        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for name in ("library.json", "settings.json", "synopses.json"):
+                f = root / name
+                if f.is_file():
+                    zf.write(f, name)
+            for folder in ("covers", "backdrops", "manuals", "uso"):
+                d = root / folder
+                if d.is_dir():
+                    for item in d.rglob("*"):
+                        if item.is_file():
+                            zf.write(item, str(item.relative_to(root)))
+        os.replace(tmp, target)
+        return target
+
+    def import_full_zip(self, source: Path) -> tuple[int, int]:
+        import tempfile
+        import zipfile
+
+        root = data_dir()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_root = Path(tmp_dir)
+            with zipfile.ZipFile(Path(source), "r") as zf:
+                for member in zf.infolist():
+                    if member.is_dir():
+                        continue
+                    rel = Path(member.filename)
+                    if rel.is_absolute() or ".." in rel.parts:
+                        continue
+                    dest = tmp_root / rel
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(member) as src_h, dest.open("wb") as dst_h:
+                        shutil.copyfileobj(src_h, dst_h)
+            for folder in ("covers", "backdrops", "manuals", "uso"):
+                src_dir = tmp_root / folder
+                if src_dir.is_dir():
+                    dst_dir = root / folder
+                    dst_dir.mkdir(parents=True, exist_ok=True)
+                    for item in src_dir.rglob("*"):
+                        if item.is_file():
+                            out = dst_dir / item.relative_to(src_dir)
+                            out.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(item, out)
+            lib_json = tmp_root / "library.json"
+            if lib_json.is_file():
+                return self.import_library(lib_json)
+        return 0, 0
 
     def import_library(self, source: Path) -> tuple[int, int]:
         path = Path(source)
@@ -482,16 +549,18 @@ class Store:
         return True
 
     def unhide_path(self, path: str) -> bool:
-        paths = self.settings.get("hidden_paths", [])
-        if not isinstance(paths, list):
-            return False
         target = _path_key(str(path))
-        filtered = [item for item in paths if _path_key(str(item)) != target]
-        if len(filtered) == len(paths):
-            return False
-        self.settings["hidden_paths"] = filtered
-        self.save_settings()
-        return True
+        changed = False
+        for key_name in ("hidden_paths", "ignored_executables"):
+            paths = self.settings.get(key_name, [])
+            if isinstance(paths, list):
+                filtered = [item for item in paths if _path_key(str(item)) != target]
+                if len(filtered) != len(paths):
+                    self.settings[key_name] = filtered
+                    changed = True
+        if changed:
+            self.save_settings()
+        return changed
 
     @staticmethod
     def _hidden_values(game: Game) -> list[str]:

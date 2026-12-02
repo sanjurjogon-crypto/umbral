@@ -1627,6 +1627,8 @@ class SettingsPage(QWidget):
     export_diagnostics = Signal()
     export_library = Signal()
     import_library = Signal()
+    export_zip = Signal()
+    import_zip = Signal()
     unhide_game_requested = Signal(str)
     unhide_path_requested = Signal(str)
     halo_changed = Signal(bool)
@@ -1817,7 +1819,8 @@ class SettingsPage(QWidget):
                 found = profile.key in found_keys
                 color = active_style().success if found else active_style().accent
                 mark = "●" if found else "○"
-                line = QLabel(f"{mark} {profile.name}")
+                exts = ", ".join(profile.rom_extensions) if profile.rom_extensions else "Port nativo"
+                line = QLabel(f"{mark} {profile.name}  ({exts})")
                 line.setStyleSheet(f"color: {color};")
                 names.addWidget(line)
             row.addLayout(names, 1)
@@ -1983,11 +1986,21 @@ class SettingsPage(QWidget):
         import_lib.setObjectName("ghost")
         import_lib.setCursor(Qt.PointingHandCursor)
         import_lib.clicked.connect(self.import_library)
+        export_zip_btn = QPushButton("Exportar copia (.zip)")
+        export_zip_btn.setObjectName("ghost")
+        export_zip_btn.setCursor(Qt.PointingHandCursor)
+        export_zip_btn.clicked.connect(self.export_zip)
+        import_zip_btn = QPushButton("Importar copia (.zip)")
+        import_zip_btn.setObjectName("ghost")
+        import_zip_btn.setCursor(Qt.PointingHandCursor)
+        import_zip_btn.clicked.connect(self.import_zip)
         data_row.addWidget(open_data)
         data_row.addWidget(rescan)
         data_row.addWidget(export)
         data_row.addWidget(export_lib)
         data_row.addWidget(import_lib)
+        data_row.addWidget(export_zip_btn)
+        data_row.addWidget(import_zip_btn)
         data_row.addStretch(1)
         layout.addLayout(data_row)
         note = QLabel(

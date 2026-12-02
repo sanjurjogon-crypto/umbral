@@ -58,6 +58,7 @@ class ScanWorker(QThread):
         self._include_downloads = include_downloads
         self._emulator_paths = emulator_paths or {}
         self._extra_profiles = extra_profiles or []
+        self.ambiguous_roms: list[tuple] = []
 
     def run(self) -> None:
         try:
@@ -77,6 +78,7 @@ class ScanWorker(QThread):
                 detection = detect(self._emulator_paths, self._scan_folders, self._extra_profiles)
                 emulated = list(detection.games)
                 emulators = list(detection.emulators)
+                self.ambiguous_roms = list(detection.ambiguous_roms)
             except Exception:  # noqa: BLE001 - la detección no debe tumbar la búsqueda
                 emulated = []
 
