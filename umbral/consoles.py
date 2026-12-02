@@ -48,7 +48,7 @@ CONSOLES: list[tuple[str, str]] = [
 SYSTEM_LABELS: dict[str, str] = {key: label for label, key in CONSOLES}
 
 CONSOLE_EXTENSIONS: dict[str, tuple[str, ...]] = {
-    "switch2": (".nup", ".nsp", ".xci", ".nsz", ".xcz"),
+    "switch2": (".nup",),
     "switch": (".nsp", ".xci", ".nro", ".nsz", ".xcz"),
     "wiiu": (".wud", ".wux", ".wua", ".rpx"),
     "wii": (".iso", ".rvz", ".wbfs", ".gcm", ".gcz", ".ciso", ".wia", ".wad"),

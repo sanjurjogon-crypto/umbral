@@ -63,7 +63,6 @@ SKIP_DIRS = {
     "readme",
     "saves",
     "save",
-    "windows",
     "system32",
     "syswow64",
     "driverstore",

@@ -10,9 +10,11 @@ from typing import Any
 from . import __version__
 from .models import Game, now_iso
 from .paths import (
+    backdrops_dir,
     covers_dir,
     library_file,
     path_key as _path_key,
+    playtime_file,
     settings_file,
     usage_file,
 )
@@ -186,6 +188,43 @@ class Store:
                 else:
                     game.cover = ""
                 changed = True
+            if game.back_cover and not Path(game.back_cover).is_file():
+                migrated_back = covers_dir() / Path(game.back_cover).name
+                if migrated_back.is_file():
+                    game.back_cover = str(migrated_back)
+                else:
+                    game.back_cover = ""
+                changed = True
+            if game.backdrop and not Path(game.backdrop).is_file():
+                migrated_backdrop = backdrops_dir() / Path(game.backdrop).name
+                if migrated_backdrop.is_file():
+                    game.backdrop = str(migrated_backdrop)
+                else:
+                    game.backdrop = ""
+                changed = True
+        saved_playtime, _ = _read_json(playtime_file(), {})
+        if isinstance(saved_playtime, dict):
+            for game in self.games:
+                entry = saved_playtime.get(game.id)
+                if not isinstance(entry, dict):
+                    continue
+                pt = int(entry.get("playtime_seconds") or 0)
+                sess = int(entry.get("sessions") or 0)
+                lp = str(entry.get("last_played") or "")
+                if pt > game.playtime_seconds:
+                    game.playtime_seconds = pt
+                    changed = True
+                if sess > game.sessions:
+                    game.sessions = sess
+                    changed = True
+                if lp and lp > (game.last_played or ""):
+                    game.last_played = lp
+                    changed = True
+                if not game.backdrop and entry.get("backdrop"):
+                    bp = backdrops_dir() / Path(str(entry["backdrop"])).name
+                    if bp.is_file():
+                        game.backdrop = str(bp)
+                        changed = True
         kept: list[Game] = []
         removed = 0
         hidden = {str(item) for item in self.settings.get("hidden_games", [])}
@@ -225,8 +264,61 @@ class Store:
         if changed:
             self.save_library()
 
+    def _restore_playtime_for(self, game: Game, saved: dict[str, Any] | None = None) -> bool:
+        if saved is None:
+            raw, _ = _read_json(playtime_file(), {})
+            saved = raw if isinstance(raw, dict) else {}
+        entry = saved.get(game.id)
+        if not isinstance(entry, dict):
+            return False
+        changed = False
+        pt = int(entry.get("playtime_seconds") or 0)
+        sess = int(entry.get("sessions") or 0)
+        lp = str(entry.get("last_played") or "")
+        if pt > game.playtime_seconds:
+            game.playtime_seconds = pt
+            changed = True
+        if sess > game.sessions:
+            game.sessions = sess
+            changed = True
+        if lp and lp > (game.last_played or ""):
+            game.last_played = lp
+            changed = True
+        if not game.backdrop and entry.get("backdrop"):
+            bp = backdrops_dir() / Path(str(entry["backdrop"])).name
+            if bp.is_file():
+                game.backdrop = str(bp)
+                changed = True
+        if not game.cover and entry.get("cover"):
+            cp = covers_dir() / Path(str(entry["cover"])).name
+            if cp.is_file():
+                game.cover = str(cp)
+                changed = True
+        return changed
+
     def save_library(self) -> None:
         _write_json(library_file(), {"version": 1, "games": [game.to_dict() for game in self.games]})
+        self._save_playtime_snapshot()
+
+    def _save_playtime_snapshot(self) -> None:
+        existing, _ = _read_json(playtime_file(), {})
+        snapshot: dict[str, dict[str, Any]] = dict(existing) if isinstance(existing, dict) else {}
+        for game in self.games:
+            if game.playtime_seconds > 0 or game.sessions > 0 or game.backdrop or game.cover:
+                prev = snapshot.get(game.id, {})
+                snapshot[game.id] = {
+                    "title": game.title,
+                    "system_key": game.system_key,
+                    "playtime_seconds": max(game.playtime_seconds, int(prev.get("playtime_seconds") or 0)),
+                    "sessions": max(game.sessions, int(prev.get("sessions") or 0)),
+                    "last_played": max(game.last_played or "", str(prev.get("last_played") or "")),
+                    "backdrop": game.backdrop or str(prev.get("backdrop") or ""),
+                    "cover": game.cover or str(prev.get("cover") or ""),
+                }
+        try:
+            _write_json(playtime_file(), snapshot)
+        except OSError:
+            pass
 
     def save_settings(self) -> None:
         _write_json(settings_file(), self.settings)
@@ -507,6 +599,7 @@ class Store:
                         if not twin.genre:
                             twin.genre = fresh.genre
                     continue
+                self._restore_playtime_for(fresh)
                 self.games.append(fresh)
                 by_id[fresh.id] = fresh
                 if fresh.rom_path:
