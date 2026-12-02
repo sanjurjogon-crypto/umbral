@@ -91,7 +91,7 @@ CASE_PROFILES: dict[str, CaseProfile] = {
         band_label="SWITCH",
         depth_scale=0.72,
         shell_kind="template",
-        shell_color="#cfd9e3",
+        shell_color="#e60012",
         shell_alpha=255,
         bezel=(0.0, 0.0, 0.0, 0.0),
     ),

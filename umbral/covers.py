@@ -81,6 +81,7 @@ PLATFORM_IDS: dict[str, tuple[int, ...]] = {
     "multi": (6,),
     "otros": (6,),
     "pc": (6,),
+    "steam": (6,),
     "epic": (6,),
     "gog": (6,),
 }
@@ -571,7 +572,7 @@ def _resolve_online(game: Game) -> dict | None:
     titles = _candidate_titles(game)
     if not titles:
         return None
-    if game.system_key in {"pc", "epic", "gog"}:
+    if game.system_key in {"pc", "epic", "gog", "steam"}:
         if app_id and app_id not in STEAM_BAD_LIBRARY_IDS:
             steam = _steam_cover(app_id)
             if steam:
@@ -730,9 +731,9 @@ def fetch_cover(game: Game, cache: dict | None = None, use_cache: bool = True) -
         except OSError:
             return existing
 
-    store = cache if cache is not None else _load_cache()
     key = slugify(game.id)
     with _CACHE_LOCK:
+        store = cache if cache is not None else _load_cache()
         entry = store.get(key) if use_cache else None
 
     if target.is_file():
@@ -761,7 +762,7 @@ def fetch_cover(game: Game, cache: dict | None = None, use_cache: bool = True) -
                     store[key] = {
                         "status": "ok",
                         "url": _steam_portrait_urls(_steam_app_id(game))[0],
-                        "title": str((entry or {}).get("title", "")),
+                        "title": str(entry.get("title", "")) if isinstance(entry, dict) else "",
                         "source": "Steam",
                         "upscaled": True,
                         "checked_at": datetime.now(timezone.utc).isoformat(),
@@ -771,7 +772,7 @@ def fetch_cover(game: Game, cache: dict | None = None, use_cache: bool = True) -
                 return target
             with _CACHE_LOCK:
                 store[key] = {
-                    **(entry or {}),
+                    **(entry if isinstance(entry, dict) else {}),
                     "portrait_failed": True,
                     "checked_at": datetime.now(timezone.utc).isoformat(),
                 }

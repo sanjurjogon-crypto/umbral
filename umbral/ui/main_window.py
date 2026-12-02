@@ -425,7 +425,7 @@ class MainWindow(QMainWindow):
         fullscreen_shortcut = QShortcut(QKeySequence("F11"), self)
         fullscreen_shortcut.activated.connect(self.toggle_fullscreen_mode)
         esc_shortcut = QShortcut(QKeySequence("Escape"), self)
-        esc_shortcut.activated.connect(self._exit_fullscreen_if_active)
+        esc_shortcut.activated.connect(self._handle_escape)
         for idx, page_key in enumerate(("home", "library", "favorites", "stats", "health"), 1):
             sc = QShortcut(QKeySequence(f"Ctrl+{idx}"), self)
             sc.activated.connect(lambda k=page_key: self._navigate(k))
@@ -1112,6 +1112,12 @@ class MainWindow(QMainWindow):
             index = self.stack.indexOf(page)
 
         if self.stack.currentIndex() != index:
+            prev_page = self.stack.currentWidget()
+            if hasattr(self, "_page_anim") and self._page_anim is not None:
+                self._page_anim.stop()
+                self._page_anim = None
+            if prev_page is not None and prev_page.graphicsEffect() is not None:
+                prev_page.setGraphicsEffect(None)
             self.stack.setCurrentIndex(index)
             target_page = self.stack.currentWidget()
             if (
@@ -1121,6 +1127,8 @@ class MainWindow(QMainWindow):
             ):
                 from PySide6.QtWidgets import QGraphicsOpacityEffect
 
+                if target_page.graphicsEffect() is not None:
+                    target_page.setGraphicsEffect(None)
                 effect = QGraphicsOpacityEffect(target_page)
                 effect.setOpacity(0.15)
                 target_page.setGraphicsEffect(effect)
@@ -2142,6 +2150,26 @@ class MainWindow(QMainWindow):
             )
         )
 
+    def _unwind_shelf_canvas(self) -> bool:
+        if self._current_page_key not in ("library", "favorites") or self.library._view_mode != "shelf":
+            return False
+        canvas = self.library.canvas
+        if canvas.is_media_pulled():
+            canvas.set_media_pulled(False)
+            return True
+        if canvas.is_case_open():
+            canvas.set_case_open(False)
+            return True
+        if canvas.is_back_zoomed():
+            canvas.set_back_zoom(False)
+            return True
+        return False
+
+    def _handle_escape(self) -> None:
+        if self._unwind_shelf_canvas():
+            return
+        self._exit_fullscreen_if_active()
+
     def _exit_fullscreen_if_active(self) -> None:
         if self._fullscreen_mode:
             self.toggle_fullscreen_mode()
@@ -2433,8 +2461,7 @@ class MainWindow(QMainWindow):
             else:
                 modal.close()
             return
-        if self._current_page_key in ("library", "favorites") and self.library.canvas.is_back_zoomed():
-            self.library.canvas.set_back_zoom(False)
+        if self._unwind_shelf_canvas():
             return
         if self._fullscreen_mode:
             self.toggle_fullscreen_mode()
@@ -2451,13 +2478,13 @@ class MainWindow(QMainWindow):
     def _gamepad_flip(self) -> None:
         if QApplication.activeModalWidget() is not None:
             return
-        if self._current_page_key in ("library", "favorites"):
+        if self._current_page_key in ("library", "favorites") and self.library._view_mode == "shelf":
             self.library.canvas.toggle_flip()
 
     def _gamepad_zoom(self) -> None:
         if QApplication.activeModalWidget() is not None:
             return
-        if self._current_page_key in ("library", "favorites"):
+        if self._current_page_key in ("library", "favorites") and self.library._view_mode == "shelf":
             self.library.canvas.toggle_back_zoom()
 
     def _gamepad_right_stick(self, rx: float, ry: float) -> None:

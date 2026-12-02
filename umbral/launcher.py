@@ -157,21 +157,31 @@ class ProcessWatcher(QThread):
         self._job = create_job_for_process(self._process)
         self._stop = threading.Event()
 
+    def _close_job(self) -> None:
+        job = self._job
+        self._job = None
+        if job is not None:
+            job.close()
+
     def stop(self) -> None:
         self._stop.set()
+        self._close_job()
 
     def elapsed_seconds(self) -> int:
         return max(1, int(time.monotonic() - self.started_at))
 
     def run(self) -> None:
-        while not self._stop.is_set():
-            code = self._process.poll()
-            if code is not None:
-                wait_for_job(self._job)
-                if not self._stop.is_set():
-                    self.finished_ok.emit(int(code), self.elapsed_seconds(), self._log_path)
-                return
-            self._stop.wait(0.2)
+        try:
+            while not self._stop.is_set():
+                code = self._process.poll()
+                if code is not None:
+                    wait_for_job(self._job, stop_event=self._stop)
+                    if not self._stop.is_set():
+                        self.finished_ok.emit(int(code), self.elapsed_seconds(), self._log_path)
+                    return
+                self._stop.wait(0.2)
+        finally:
+            self._close_job()
 
 
 def steam_app_id(game: Game) -> str:

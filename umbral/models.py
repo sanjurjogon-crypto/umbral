@@ -101,7 +101,9 @@ class Game:
         now = datetime.now(moment.tzinfo) if moment.tzinfo else datetime.now()
         delta = now - moment
         days = delta.days
-        if days <= 0:
+        if days < 0:
+            return "Hace un momento"
+        if days == 0:
             hours = delta.seconds // 3600
             if hours <= 0:
                 return "Hace un momento"

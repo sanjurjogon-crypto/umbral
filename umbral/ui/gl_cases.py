@@ -76,7 +76,7 @@ varying vec3 vNormal;
 varying vec2 vTex;
 void main() {
     vec4 tex = texture2D(uTex, vTex);
-    if (tex.a < 0.5) discard;
+    if (tex.a < 0.05) discard;
     vec3 N = normalize(vNormal);
     vec3 L = normalize(uLightDir);
     vec3 V = normalize(vec3(0.0, 0.06, 1.0));
@@ -221,6 +221,8 @@ def _build_rounded_case_mesh(
     bottom_cap: list[tuple[float, ...]] = []
 
     n_pts = len(outer)
+    cf_u, cf_v = uv_front(0.0, 0.0)
+    cb_u, cb_v = uv_back(0.0, 0.0)
     for i in range(n_pts):
         j = (i + 1) % n_pts
         ox0, oy0, nx0, ny0 = outer[i]
@@ -231,7 +233,7 @@ def _build_rounded_case_mesh(
         u0, v0 = uv_front(ix0, iy0)
         u1, v1 = uv_front(ix1, iy1)
         front.extend([
-            (0.0, 0.0, z_out, 0.0, 0.0, 1.0, 0.5, 0.5),
+            (0.0, 0.0, z_out, 0.0, 0.0, 1.0, cf_u, cf_v),
             (ix0, iy0, z_out, 0.0, 0.0, 1.0, u0, v0),
             (ix1, iy1, z_out, 0.0, 0.0, 1.0, u1, v1),
         ])
@@ -251,7 +253,7 @@ def _build_rounded_case_mesh(
         bu0, bv0 = uv_back(ix0, iy0)
         bu1, bv1 = uv_back(ix1, iy1)
         back.extend([
-            (0.0, 0.0, -z_out, 0.0, 0.0, -1.0, 0.5, 0.5),
+            (0.0, 0.0, -z_out, 0.0, 0.0, -1.0, cb_u, cb_v),
             (ix1, iy1, -z_out, 0.0, 0.0, -1.0, bu1, bv1),
             (ix0, iy0, -z_out, 0.0, 0.0, -1.0, bu0, bv0),
         ])
@@ -359,7 +361,7 @@ def _template_3d_meta(profile_key: str, shell_color: str) -> tuple[
 def _sample_edge_cap(arr: np.ndarray, edge: str, fallback_hex: str) -> QImage:
     h, w = arr.shape[:2]
     strip = (
-        arr[4:16, int(w * 0.12):int(w * 0.88)]
+        arr[4:44, int(w * 0.12):int(w * 0.88)]
         if edge == "top"
         else arr[max(0, h - 18):max(1, h - 4), int(w * 0.12):int(w * 0.88)]
     )
@@ -761,6 +763,8 @@ class Case3DRenderer:
             gl = self._ctx.functions()
             gl.glViewport(0, 0, pw, ph)
             gl.glEnable(0x0B71)  # GL_DEPTH_TEST
+            gl.glEnable(0x0BE2)  # GL_BLEND
+            gl.glBlendFunc(0x0302, 0x0303)  # GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA
             gl.glClearColor(0.0, 0.0, 0.0, 0.0)
             gl.glClear(0x4000 | 0x0100)
 
@@ -855,9 +859,9 @@ class Case3DRenderer:
                 for face_name in ("front", "back", "spine", "right", "bottom_cap"):
                     self._draw_part(gl, mesh[face_name], textures[face_name], mvp, normal_mat)
 
-                # Kraft cardboard interior cavity at the open top
+                # Kraft cardboard interior cavity at the open top (recessed so emerging cart does not clip)
                 dark_card = _solid_rgba_image("#8c6d4a")
-                cavity_m = model @ _mat4_translate(0.0, box_h * 0.492, 0.0) @ _mat4_rotate_x(-90.0)
+                cavity_m = model @ _mat4_translate(0.0, box_h * 0.42, 0.0) @ _mat4_rotate_x(-90.0)
                 self._draw_part(
                     gl,
                     _build_flat_quad(box_w * 0.92, box_d * 0.86, 0.0, facing=1.0),
@@ -866,24 +870,27 @@ class Case3DRenderer:
                     cavity_m[:3, :3],
                 )
 
-                # Emerging 3D cartridge from top opening (with solid 3D thickness)
+                # Emerging 3D cartridge from top opening (smooth box-local slide before world transform)
                 cart_img = build_cartridge_image(raw_cover_img, profile, game_title)
                 rest_y = box_h * 0.24 + 0.36 * open_t
-                cy = rest_y * (1.0 - pull_t) + 0.06 * pull_t
-                cz = 0.01 * (1.0 - pull_t) + 0.42 * pull_t
                 c_scale = 1.0 + 0.35 * pull_t
                 c_depth = media_depth_for_profile(profile.key) * c_scale
                 c_zf, c_zb = c_depth * 0.5, -c_depth * 0.5
                 c_shape, c_hex = cartridge_shape_info(profile.key)
                 cart_m = (
-                    _mat4_translate(0.0, 0.0, -cam_z)
-                    @ _mat4_translate(shift_x * (1.0 - pull_t), shift_y * (1.0 - pull_t) + cy, cz)
-                    @ _mat4_rotate_x(rx * (1.0 - pull_t) - 8.0 * open_t * (1.0 - pull_t) + media_rx * pull_t)
+                    _mat4_translate(
+                        shift_x * (1.0 - pull_t),
+                        shift_y * (1.0 - pull_t) + 0.06 * pull_t,
+                        -cam_z + 0.42 * pull_t,
+                    )
+                    @ _mat4_rotate_x((rx - 8.0 * open_t) * (1.0 - pull_t) + media_rx * pull_t)
                     @ _mat4_rotate_y(ry * (1.0 - pull_t) + media_ry * pull_t)
+                    @ _mat4_translate(0.0, rest_y * (1.0 - pull_t), 0.01 * (1.0 - pull_t))
                 )
                 cart_mvp = proj @ cart_m
                 cart_nmat = cart_m[:3, :3]
-                cw_cb, ch_cb = box_w * 0.64 * c_scale, box_h * 0.56 * c_scale
+                cw_layout, ch_layout, _ = cartridge_box_layout(profile.key, box_w, box_h)
+                cw_cb, ch_cb = cw_layout * c_scale, ch_layout * c_scale
                 self._draw_part(gl, _build_cartridge_cap_mesh(cw_cb, ch_cb, c_zf, c_shape, facing=1.0), cart_img, cart_mvp, cart_nmat)
                 self._draw_part(gl, _build_cartridge_side_walls(cw_cb, ch_cb, c_zf, c_zb, c_shape), _solid_rgba_image(c_hex), cart_mvp, cart_nmat)
                 if pull_t > 0.05:
@@ -923,26 +930,37 @@ class Case3DRenderer:
 
                 # Physical media inside the right tray or extracted forward for 360 inspection
                 media_kind = media_kind_for_profile(profile.key)
+                lid_d = box_d * 0.46
                 m_scale = 1.0 + 0.35 * pull_t
-                m_depth = media_depth_for_profile(profile.key) * m_scale
+                raw_depth = media_depth_for_profile(profile.key) * m_scale
+                tray_front = tray_z + tray_d * 0.5
+                tray_back = tray_z - tray_d * 0.5
+                if media_kind == "cartridge":
+                    # Recess thick retro carts into the tray and cap protrusion at low open_t to prevent lid clipping
+                    max_front = tray_front + lid_d * min(1.0, open_t * 1.8)
+                    in_tray_depth = min(raw_depth, max(0.010, max_front - (tray_back + 0.004)))
+                    m_depth = in_tray_depth * (1.0 - pull_t) + raw_depth * pull_t
+                    rest_z = min(
+                        tray_front + in_tray_depth * 0.5 + 0.004,
+                        max_front - in_tray_depth * 0.5,
+                    )
+                else:
+                    m_depth = raw_depth
+                    rest_z = tray_front + m_depth * 0.5 + 0.004
                 m_zf, m_zb = m_depth * 0.5, -m_depth * 0.5
-                rest_z = tray_z + tray_d * 0.5 + m_depth * 0.5 + 0.004
                 if media_kind == "cartridge":
                     cw_3d, ch_3d, y_off_3d = cartridge_box_layout(profile.key, box_w, box_h)
                     c_shape, c_hex = cartridge_shape_info(profile.key)
-                    if pull_t > 0.005:
-                        cart_m = (
-                            _mat4_translate(0.0, 0.0, -cam_z)
-                            @ _mat4_translate(
-                                shift_x * (1.0 - pull_t),
-                                (shift_y + y_off_3d) * (1.0 - pull_t),
-                                rest_z * (1.0 - pull_t) + 0.42 * pull_t,
-                            )
-                            @ _mat4_rotate_x(rx * (1.0 - pull_t) + media_rx * pull_t)
-                            @ _mat4_rotate_y(ry * (1.0 - pull_t) + media_ry * pull_t)
+                    cart_m = (
+                        _mat4_translate(
+                            shift_x * (1.0 - pull_t),
+                            shift_y * (1.0 - pull_t),
+                            -cam_z + 0.42 * pull_t,
                         )
-                    else:
-                        cart_m = model @ _mat4_translate(0.0, y_off_3d, rest_z)
+                        @ _mat4_rotate_x(rx * (1.0 - pull_t) + media_rx * pull_t)
+                        @ _mat4_rotate_y(ry * (1.0 - pull_t) + media_ry * pull_t)
+                        @ _mat4_translate(0.0, y_off_3d * (1.0 - pull_t), rest_z * (1.0 - pull_t))
+                    )
                     cart_mvp = proj @ cart_m
                     cart_nmat = cart_m[:3, :3]
                     cw_s, ch_s = cw_3d * m_scale, ch_3d * m_scale
@@ -953,25 +971,55 @@ class Case3DRenderer:
                         cart_back_img = build_cartridge_back_image(profile)
                         self._draw_part(gl, _build_cartridge_cap_mesh(cw_s, ch_s, m_zb, c_shape, facing=-1.0), cart_back_img, cart_mvp, cart_nmat)
                 else:
-                    if pull_t > 0.005:
-                        media_m = (
-                            _mat4_translate(0.0, 0.0, -cam_z)
-                            @ _mat4_translate(
-                                shift_x * (1.0 - pull_t),
-                                shift_y * (1.0 - pull_t),
-                                rest_z * (1.0 - pull_t) + 0.42 * pull_t,
-                            )
-                            @ _mat4_rotate_x(rx * (1.0 - pull_t) + media_rx * pull_t)
-                            @ _mat4_rotate_y(ry * (1.0 - pull_t) + media_ry * pull_t)
+                    media_m = (
+                        _mat4_translate(
+                            shift_x * (1.0 - pull_t),
+                            shift_y * (1.0 - pull_t),
+                            -cam_z + 0.42 * pull_t,
                         )
-                    else:
-                        media_m = model @ _mat4_translate(0.0, 0.0, rest_z)
+                        @ _mat4_rotate_x(rx * (1.0 - pull_t) + media_rx * pull_t)
+                        @ _mat4_rotate_y(ry * (1.0 - pull_t) + media_ry * pull_t)
+                        @ _mat4_translate(0.0, 0.0, rest_z * (1.0 - pull_t))
+                    )
                     media_mvp = proj @ media_m
                     media_nmat = media_m[:3, :3]
                     is_umd = media_kind == "umd"
                     is_mini = (profile.key or "").strip().lower() == "gamecube"
+                    disc_r = min(box_w, box_h) * (0.24 if is_umd else (0.27 if is_mini else 0.39)) * m_scale
+                    hole_r = disc_r * 0.16
+                    disc_zf = m_zf - 0.002 if is_umd else m_zf
+                    disc_zb = m_zb + 0.002 if is_umd else m_zb
+                    disc_img = build_disc_image(raw_cover_img, profile, game_title)
+                    self._prog.setUniformValue(self._prog.uniformLocation("uIridescence"), 0.16)
+                    self._draw_part(
+                        gl,
+                        _build_disc_mesh(disc_r, hole_r, disc_zf, facing=1.0),
+                        disc_img,
+                        media_mvp,
+                        media_nmat,
+                    )
+                    edge_hex = "#0b0d12" if (profile.key or "").strip().lower() == "ps1" else "#cbd5e1"
+                    self._draw_part(
+                        gl,
+                        _build_disc_edge_mesh(disc_r, hole_r, disc_zf, disc_zb),
+                        _solid_rgba_image(edge_hex),
+                        media_mvp,
+                        media_nmat,
+                    )
+                    if pull_t > 0.05:
+                        disc_back_img = build_disc_back_image(profile)
+                        self._prog.setUniformValue(self._prog.uniformLocation("uIridescence"), 0.55)
+                        self._draw_part(
+                            gl,
+                            _build_disc_mesh(disc_r, hole_r, disc_zb, facing=-1.0),
+                            disc_back_img,
+                            media_mvp,
+                            media_nmat,
+                        )
+                    self._prog.setUniformValue(self._prog.uniformLocation("uIridescence"), 0.0)
                     if is_umd:
-                        umd_shell = _solid_rgba_image("#e2e8f0", alpha=225)
+                        umd_shell = _solid_rgba_image("#e2e8f0", alpha=165)
+                        gl.glDepthMask(False)
                         self._draw_part(
                             gl,
                             _build_simple_box(box_w * 0.54 * m_scale, box_w * 0.54 * m_scale, m_depth),
@@ -979,37 +1027,7 @@ class Case3DRenderer:
                             media_mvp,
                             media_nmat,
                         )
-                    disc_r = min(box_w, box_h) * (0.24 if is_umd else (0.27 if is_mini else 0.39)) * m_scale
-                    hole_r = disc_r * 0.16
-                    disc_img = build_disc_image(raw_cover_img, profile, game_title)
-                    self._prog.setUniformValue(self._prog.uniformLocation("uIridescence"), 0.16)
-                    self._draw_part(
-                        gl,
-                        _build_disc_mesh(disc_r, hole_r, m_zf + (0.002 if is_umd else 0.0), facing=1.0),
-                        disc_img,
-                        media_mvp,
-                        media_nmat,
-                    )
-                    if not is_umd:
-                        edge_hex = "#0b0d12" if (profile.key or "").strip().lower() == "ps1" else "#cbd5e1"
-                        self._draw_part(
-                            gl,
-                            _build_disc_edge_mesh(disc_r, hole_r, m_zf, m_zb),
-                            _solid_rgba_image(edge_hex),
-                            media_mvp,
-                            media_nmat,
-                        )
-                    if pull_t > 0.05 and not is_umd:
-                        disc_back_img = build_disc_back_image(profile)
-                        self._prog.setUniformValue(self._prog.uniformLocation("uIridescence"), 0.55)
-                        self._draw_part(
-                            gl,
-                            _build_disc_mesh(disc_r, hole_r, m_zb, facing=-1.0),
-                            disc_back_img,
-                            media_mvp,
-                            media_nmat,
-                        )
-                    self._prog.setUniformValue(self._prog.uniformLocation("uIridescence"), 0.0)
+                        gl.glDepthMask(True)
                     # Raised center spindle hub (only when seated in tray)
                     if pull_t < 0.2:
                         self._draw_part(
@@ -1022,7 +1040,6 @@ class Case3DRenderer:
 
                 # Hinged front lid rotating around spine (-box_w * 0.5, 0, 0) — 100% opaque
                 lid_deg = -115.0 * open_t
-                lid_d = box_d * 0.46
                 lid_z = box_d * 0.27
                 lid_mesh = _build_rounded_case_mesh(
                     box_w, box_h, lid_d, corner_radius=corner_r, bevel=0.004,
