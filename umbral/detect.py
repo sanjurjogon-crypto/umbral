@@ -476,6 +476,8 @@ def _working_dir(profile: EmulatorProfile, executable: str) -> Path:
     path = Path(executable)
     if profile.working_dir == "hookshot_root":
         return _hookshot_root(path)
+    if profile.working_dir == "longshot_root":
+        return _longshot_root(path)
     return path.parent
 
 

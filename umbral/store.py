@@ -184,6 +184,13 @@ class Store:
             if game.executable.lower().endswith("dusklight.exe") and game.emulator != "Dusklight":
                 game.emulator = "Dusklight"
                 changed = True
+            if (
+                game.executable.lower().endswith("longshot.exe")
+                and Path(game.executable).parent.name.lower() == "bin"
+                and Path(game.working_dir).name.lower() == "bin"
+            ):
+                game.working_dir = str(Path(game.executable).parent.parent)
+                changed = True
             if game.cover and not Path(game.cover).is_file():
                 migrated_cover = covers_dir() / Path(game.cover).name
                 if migrated_cover.is_file():
