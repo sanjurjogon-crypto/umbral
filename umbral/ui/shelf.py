@@ -1127,7 +1127,7 @@ class ShelfCanvas(QWidget):
                 self.set_back_zoom(False)
                 event.accept()
                 return
-        if key == Qt.Key_F and event.modifiers() == Qt.NoModifier:
+        if key == Qt.Key_E and event.modifiers() == Qt.NoModifier:
             if self.items:
                 self.toggle_back_zoom()
             event.accept()
@@ -1140,11 +1140,6 @@ class ShelfCanvas(QWidget):
         if key == Qt.Key_O and event.modifiers() == Qt.NoModifier:
             if self.items:
                 self.toggle_case_open()
-            event.accept()
-            return
-        if key == Qt.Key_E and event.modifiers() == Qt.NoModifier:
-            if self.items:
-                self.toggle_media_pulled()
             event.accept()
             return
         if key in (Qt.Key_I, Qt.Key_Up):
@@ -2388,8 +2383,16 @@ class ShelfCanvas(QWidget):
         base_w = max(48, int(round(cover_w * item.profile.w_scale)))
         base_h = max(48, int(round(cover_h * item.profile.h_scale)))
         dpr = min(2.0, max(1.0, float(self.devicePixelRatioF())))
-        out_w = max(64, int(round(target.width() * 1.42)))
-        out_h = max(64, int(round(target.height() * 1.32)))
+        open_t = self._case_open if selected else 0.0
+        pull_t = self._media_pull if (selected and open_t > 0.005) else 0.0
+        needs_margin = selected and (
+            open_t > 0.005
+            or zoom > 0.005
+            or abs(inspect_yaw) > 0.5
+            or abs(inspect_pitch) > 0.5
+        )
+        out_w = max(64, int(round(target.width() * (2.8 if needs_margin else 1.55))))
+        out_h = max(64, int(round(target.height() * (1.85 if needs_margin else 1.35))))
         ry = -(turn * 34.0) + (flip * 180.0) + hover_x * 18.0 + inspect_yaw
         rx = -hover_y * 14.0 + inspect_pitch
         light_dir = (
@@ -2398,8 +2401,6 @@ class ShelfCanvas(QWidget):
             0.90,
         )
         rim_col = item.dominant if self._halo_enabled else QColor(active_style().accent)
-        open_t = self._case_open if selected else 0.0
-        pull_t = self._media_pull if (selected and open_t > 0.005) else 0.0
         box_rx = rx * (1.0 - pull_t) + 5.0 * pull_t
         box_ry = ry * (1.0 - pull_t) - 18.0 * pull_t
         media_rx = inspect_pitch if pull_t > 0.005 else 0.0

@@ -804,11 +804,11 @@ class Case3DRenderer:
             shift_x, shift_y = 0.0, 0.0
             if open_t > 0.005:
                 if profile.shell_kind == "cardboard":
-                    cam_z *= 1.0 + 0.30 * open_t + 0.14 * pull_t
-                    shift_y = -0.11 * open_t
+                    cam_z *= 1.0 + 0.14 * pull_t
+                    shift_y = -0.10 * open_t
                 else:
-                    cam_z *= 1.0 + 0.42 * open_t + 0.16 * pull_t
-                    shift_x = box_w * 0.34 * open_t
+                    cam_z *= 1.0 + 0.14 * pull_t
+                    shift_x = box_w * 0.48 * open_t
 
             model = (
                 _mat4_translate(shift_x, shift_y, -cam_z)
@@ -914,9 +914,10 @@ class Case3DRenderer:
                     flap_m[:3, :3],
                 )
             else:
-                # Plastic / Jewel / Template side-hinged case (watertight opaque halves)
-                tray_d = box_d * 0.54
-                tray_z = -box_d * 0.23
+                # Plastic / Jewel / Template side-hinged case sectioned cleanly in half (50% tray / 50% lid)
+                half_d = box_d * 0.5
+                tray_d = half_d
+                tray_z = -half_d * 0.5
                 tray_mesh = _build_rounded_case_mesh(
                     box_w, box_h, tray_d, corner_radius=corner_r, bevel=0.004,
                     front_uv=(0.0, 0.0, 1.0, 1.0), back_uv=uv,
@@ -931,7 +932,7 @@ class Case3DRenderer:
 
                 # Physical media inside the right tray or extracted forward for 360 inspection
                 media_kind = media_kind_for_profile(profile.key)
-                lid_d = box_d * 0.46
+                lid_d = half_d
                 is_umd = media_kind == "umd"
                 is_mini = (profile.key or "").strip().lower() == "gamecube"
                 if media_kind == "cartridge":
@@ -1045,9 +1046,9 @@ class Case3DRenderer:
                             media_nmat,
                         )
 
-                # Hinged front lid rotating around spine (-box_w * 0.5, 0, 0) — 100% opaque
-                lid_deg = -115.0 * open_t
-                lid_z = box_d * 0.27
+                # Hinged front lid (half-thickness) rotating around spine (-box_w * 0.5, 0, 0)
+                lid_deg = -125.0 * open_t
+                lid_z = half_d * 0.5
                 lid_mesh = _build_rounded_case_mesh(
                     box_w, box_h, lid_d, corner_radius=corner_r, bevel=0.004,
                     front_uv=uv, back_uv=(0.0, 0.0, 1.0, 1.0),
