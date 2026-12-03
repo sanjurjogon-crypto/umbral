@@ -808,7 +808,7 @@ class Case3DRenderer:
                     shift_y = -0.10 * open_t
                 else:
                     cam_z *= 1.0 + 0.14 * pull_t
-                    shift_x = box_w * 0.48 * open_t
+                    shift_x = box_w * 0.50 * open_t
 
             model = (
                 _mat4_translate(shift_x, shift_y, -cam_z)
@@ -1046,8 +1046,8 @@ class Case3DRenderer:
                             media_nmat,
                         )
 
-                # Hinged front lid (half-thickness) rotating around spine (-box_w * 0.5, 0, 0)
-                lid_deg = -125.0 * open_t
+                # Hinged front lid (half-thickness) opening flat around spine (-box_w * 0.5, 0, 0)
+                lid_deg = -172.0 * open_t
                 lid_z = half_d * 0.5
                 lid_mesh = _build_rounded_case_mesh(
                     box_w, box_h, lid_d, corner_radius=corner_r, bevel=0.004,
