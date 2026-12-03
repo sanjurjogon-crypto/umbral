@@ -803,12 +803,7 @@ class Case3DRenderer:
 
             shift_x, shift_y = 0.0, 0.0
             if open_t > 0.005:
-                if profile.shell_kind == "cardboard":
-                    cam_z *= 1.0 + 0.14 * pull_t
-                    shift_y = -0.10 * open_t
-                else:
-                    cam_z *= 1.0 + 0.14 * pull_t
-                    shift_x = box_w * 0.50 * open_t
+                cam_z *= 1.0 + 0.14 * pull_t
 
             model = (
                 _mat4_translate(shift_x, shift_y, -cam_z)
@@ -926,7 +921,13 @@ class Case3DRenderer:
                 tray_mvp = proj @ tray_m
                 tray_nmat = tray_m[:3, :3]
                 tray_img = _procedural_tray_image(profile, box_w, box_h)
-                tray_tex = {**textures, "front": tray_img}
+                sw, sh = spine_img.width(), spine_img.height()
+                rw, rh = right_img.width(), right_img.height()
+                tray_spine = spine_img.copy(0, 0, max(1, sw // 2), sh)
+                lid_spine = spine_img.copy(sw // 2, 0, max(1, sw - sw // 2), sh)
+                lid_right = right_img.copy(0, 0, max(1, rw // 2), rh)
+                tray_right = right_img.copy(rw // 2, 0, max(1, rw - rw // 2), rh)
+                tray_tex = {**textures, "front": tray_img, "spine": tray_spine, "right": tray_right}
                 for face_name, verts in tray_mesh.items():
                     self._draw_part(gl, verts, tray_tex[face_name], tray_mvp, tray_nmat)
 
@@ -1062,7 +1063,7 @@ class Case3DRenderer:
                 lid_mvp = proj @ lid_pivot
                 lid_nmat = lid_pivot[:3, :3]
                 interior_img = _procedural_interior_art(raw_cover_img, profile, game_title)
-                lid_tex = {**textures, "back": interior_img}
+                lid_tex = {**textures, "back": interior_img, "spine": lid_spine, "right": lid_right}
                 for face_name, verts in lid_mesh.items():
                     self._draw_part(gl, verts, lid_tex[face_name], lid_mvp, lid_nmat)
 

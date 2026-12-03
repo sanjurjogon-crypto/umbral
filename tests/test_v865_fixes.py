@@ -691,10 +691,10 @@ def test_strict_routes_emulator_compatibility_and_standalone_exe(
     from umbral import __version__, format_version
     from umbral.updater import is_newer, parse_version
 
-    assert __version__ == "v.105"
-    assert format_version(__version__) == "v.105"
-    assert parse_version("v.105") == (105,)
-    assert is_newer("v.105", "8.80.0") is True
+    assert __version__ == "v.106"
+    assert format_version(__version__) == "v.106"
+    assert parse_version("v.106") == (106,)
+    assert is_newer("v.106", "8.80.0") is True
 
     steam_dir2 = tmp_path / "SteamFlags"
     (steam_dir2 / "steamapps" / "common" / "Unfinished").mkdir(parents=True)

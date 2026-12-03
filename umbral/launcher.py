@@ -257,6 +257,7 @@ class SteamWatcher(QThread):
         game_id: str = "",
         launch_timeout: float = 120.0,
         poll_interval: float = 1.0,
+        working_dir: str = "",
     ) -> None:
         super().__init__()
         self.app_id = str(app_id)
@@ -264,8 +265,36 @@ class SteamWatcher(QThread):
         self.game_id = game_id
         self._launch_timeout = launch_timeout
         self._poll_interval = poll_interval
+        self._working_dir = str(working_dir or "").strip()
         self._started_at: Optional[float] = None
         self._stop_event = threading.Event()
+
+    def _dir_process_running(self) -> bool:
+        if os.name != "nt" or not self._working_dir:
+            return False
+        folder = Path(self._working_dir)
+        if not folder.is_dir():
+            return False
+        exe_names = {p.name.lower() for p in folder.rglob("*.exe") if p.is_file()}
+        if not exe_names:
+            return False
+        try:
+            out = subprocess.check_output(
+                ["tasklist", "/NH", "/FO", "CSV"],
+                text=True,
+                errors="ignore",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                timeout=3,
+            )
+            for line in out.splitlines():
+                parts = line.split('","')
+                if parts:
+                    proc_name = parts[0].strip('"').lower()
+                    if proc_name in exe_names:
+                        return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return False
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -279,7 +308,7 @@ class SteamWatcher(QThread):
         deadline = time.monotonic() + self._launch_timeout
         while not self._stop_event.is_set():
             running, updating = _steam_app_state(self.app_id)
-            if running:
+            if running or self._dir_process_running():
                 self._started_at = time.monotonic()
                 break
             if updating:
@@ -293,7 +322,7 @@ class SteamWatcher(QThread):
 
         while not self._stop_event.is_set():
             running, _updating = _steam_app_state(self.app_id)
-            if not running:
+            if not running and not self._dir_process_running():
                 self.finished_ok.emit(0, self.elapsed_seconds(), self._log_path)
                 return
             self._stop_event.wait(self._poll_interval)
