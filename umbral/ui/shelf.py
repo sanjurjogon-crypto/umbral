@@ -1294,7 +1294,7 @@ class ShelfCanvas(QWidget):
             position = self._hit_test(event.position())
             if position == self.index and position >= 0:
                 if self.is_case_open():
-                    if self.is_media_pulled() or event.position().x() >= self.width() * 0.45:
+                    if self.is_media_pulled() or event.position().x() >= self.width() * 0.5:
                         self.toggle_media_pulled()
                 else:
                     game = self.current_game()
@@ -2391,8 +2391,8 @@ class ShelfCanvas(QWidget):
             or abs(inspect_yaw) > 0.5
             or abs(inspect_pitch) > 0.5
         )
-        out_w = max(64, int(round(target.width() * (2.8 if needs_margin else 1.55))))
-        out_h = max(64, int(round(target.height() * (1.85 if needs_margin else 1.35))))
+        out_w = max(64, int(round(target.width() * (3.2 if needs_margin else 1.55))))
+        out_h = max(64, int(round(target.height() * (1.90 if needs_margin else 1.35))))
         ry = -(turn * 34.0) + (flip * 180.0) + hover_x * 18.0 + inspect_yaw
         rx = -hover_y * 14.0 + inspect_pitch
         light_dir = (

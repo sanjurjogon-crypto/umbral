@@ -801,14 +801,19 @@ class Case3DRenderer:
             view_h = box_h * (float(out_h) / max(1.0, float(target_h)))
             cam_z = (view_h * 0.5) / math.tan(math.radians(fov_deg * 0.5)) + box_d * 0.5
 
-            shift_x, shift_y = 0.0, 0.0
+            spine_shift_x = (
+                box_w * 0.50 * open_t
+                if (open_t > 0.005 and profile.shell_kind != "cardboard")
+                else 0.0
+            )
             if open_t > 0.005:
                 cam_z *= 1.0 + 0.14 * pull_t
 
             model = (
-                _mat4_translate(shift_x, shift_y, -cam_z)
+                _mat4_translate(0.0, 0.0, -cam_z)
                 @ _mat4_rotate_x(rx)
                 @ _mat4_rotate_y(ry)
+                @ _mat4_translate(spine_shift_x, 0.0, 0.0)
             )
 
             shininess, spec_strength, fresnel_strength = material_params(profile.shell_kind)
@@ -876,8 +881,8 @@ class Case3DRenderer:
                 c_shape, c_hex = cartridge_shape_info(profile.key)
                 cart_m = (
                     _mat4_translate(
-                        shift_x * (1.0 - pull_t),
-                        shift_y * (1.0 - pull_t) + 0.06 * pull_t,
+                        0.0,
+                        0.06 * pull_t,
                         -cam_z + 0.42 * pull_t,
                     )
                     @ _mat4_rotate_x((rx - 8.0 * open_t) * (1.0 - pull_t) + media_rx * pull_t)
@@ -964,13 +969,17 @@ class Case3DRenderer:
                     c_shape, c_hex = cartridge_shape_info(profile.key)
                     cart_m = (
                         _mat4_translate(
-                            shift_x * (1.0 - pull_t),
-                            shift_y * (1.0 - pull_t),
+                            0.0,
+                            0.0,
                             -cam_z + 0.42 * pull_t,
                         )
                         @ _mat4_rotate_x(rx * (1.0 - pull_t) + media_rx * pull_t)
                         @ _mat4_rotate_y(ry * (1.0 - pull_t) + media_ry * pull_t)
-                        @ _mat4_translate(0.0, y_off_3d * (1.0 - pull_t), rest_z * (1.0 - pull_t))
+                        @ _mat4_translate(
+                            spine_shift_x * (1.0 - pull_t),
+                            y_off_3d * (1.0 - pull_t),
+                            rest_z * (1.0 - pull_t),
+                        )
                     )
                     cart_mvp = proj @ cart_m
                     cart_nmat = cart_m[:3, :3]
@@ -984,13 +993,17 @@ class Case3DRenderer:
                 else:
                     media_m = (
                         _mat4_translate(
-                            shift_x * (1.0 - pull_t),
-                            shift_y * (1.0 - pull_t),
+                            0.0,
+                            0.0,
                             -cam_z + 0.42 * pull_t,
                         )
                         @ _mat4_rotate_x(rx * (1.0 - pull_t) + media_rx * pull_t)
                         @ _mat4_rotate_y(ry * (1.0 - pull_t) + media_ry * pull_t)
-                        @ _mat4_translate(0.0, 0.0, rest_z * (1.0 - pull_t))
+                        @ _mat4_translate(
+                            spine_shift_x * (1.0 - pull_t),
+                            0.0,
+                            rest_z * (1.0 - pull_t),
+                        )
                     )
                     media_mvp = proj @ media_m
                     media_nmat = media_m[:3, :3]
