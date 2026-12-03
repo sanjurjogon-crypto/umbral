@@ -870,9 +870,9 @@ class Case3DRenderer:
                     cavity_m[:3, :3],
                 )
 
-                # Emerging 3D cartridge from top opening (smooth box-local slide before world transform)
+                # Cartridge stays seated inside top opening until user clicks to pull it out
                 cart_img = build_cartridge_image(raw_cover_img, profile, game_title)
-                rest_y = box_h * 0.24 + 0.36 * open_t
+                rest_y = box_h * 0.14 + 0.10 * open_t
                 cw_layout, ch_layout, _ = cartridge_box_layout(profile.key, box_w, box_h)
                 target_cb_scale = max(1.35, min(1.05 / max(0.05, cw_layout), 0.78 / max(0.05, ch_layout)))
                 c_scale = 1.0 + (target_cb_scale - 1.0) * pull_t

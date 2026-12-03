@@ -1395,12 +1395,13 @@ class ShelfCanvas(QWidget):
                     self.items[self.index], sel_geo, center_x, center_y, cover_w, cover_h
                 )
                 scale_boost = 1.0 + 0.44 * self._back_zoom
+                width_mult = 1.65 if self.is_case_open() else 1.0
                 zoom_rect = QRectF(
-                    sel_rect.center().x() - (sel_rect.width() * scale_boost) / 2.0,
+                    sel_rect.center().x() - (sel_rect.width() * scale_boost * width_mult) / 2.0,
                     sel_rect.center().y()
                     - (sel_rect.height() * scale_boost) / 2.0
                     - cover_h * 0.04 * self._back_zoom,
-                    sel_rect.width() * scale_boost,
+                    sel_rect.width() * scale_boost * width_mult,
                     sel_rect.height() * scale_boost,
                 )
                 if zoom_rect.contains(point):
