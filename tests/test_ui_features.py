@@ -1158,7 +1158,7 @@ def test_back_templates_zoom_synopsis_and_backdrop_dialog_safe_close(
     canvas.set_games([g])
     launched: list[Game] = []
     canvas.activated.connect(launched.append)
-    f_evt = QKeyEvent(QKeyEvent.KeyPress, Qt.Key_F, Qt.NoModifier)
+    f_evt = QKeyEvent(QKeyEvent.KeyPress, Qt.Key_E, Qt.NoModifier)
     canvas.keyPressEvent(f_evt)
     assert canvas.is_back_zoomed() is True
     assert canvas.is_flipped() is False

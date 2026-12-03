@@ -83,7 +83,7 @@ def test_right_drag_3d_inspect_and_context_suppression() -> None:
     canvas = ShelfCanvas()
     canvas.resize(1200, 720)
     canvas.set_games([Game(id="g1", title="Zelda", system="N64", system_key="n64")])
-    canvas.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_F, Qt.NoModifier))
+    canvas.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_E, Qt.NoModifier))
     assert canvas.is_back_zoomed() is True
     assert canvas.is_flipped() is False
 
@@ -405,7 +405,7 @@ def test_open_case_3d_media_and_shelf_toggle() -> None:
     assert len(_build_sound("eject_media")) > 44
     assert len(_build_sound("insert_media")) > 44
 
-    canvas.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_E, Qt.NoModifier))
+    canvas.toggle_media_pulled()
     assert canvas.is_media_pulled() is True
     assert canvas.is_case_open() is True
     canvas.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
@@ -691,10 +691,10 @@ def test_strict_routes_emulator_compatibility_and_standalone_exe(
     from umbral import __version__, format_version
     from umbral.updater import is_newer, parse_version
 
-    assert __version__ == "v.103"
-    assert format_version(__version__) == "v.103"
-    assert parse_version("v.103") == (103,)
-    assert is_newer("v.103", "8.80.0") is True
+    assert __version__ == "v.104"
+    assert format_version(__version__) == "v.104"
+    assert parse_version("v.104") == (104,)
+    assert is_newer("v.104", "8.80.0") is True
 
     steam_dir2 = tmp_path / "SteamFlags"
     (steam_dir2 / "steamapps" / "common" / "Unfinished").mkdir(parents=True)
