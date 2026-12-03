@@ -1280,17 +1280,19 @@ class MainWindow(QMainWindow):
             app_id = steam_app_id(game)
             if not app_id:
                 return
-            watcher = SteamWatcher(app_id, log_path, game_id=game.id)
+            watcher = SteamWatcher(app_id, log_path, game_id=game.id, working_dir=game.working_dir)
         else:
             watcher = ProcessWatcher(process, log_path, game_id=game.id)
+        watcher._flushed_seconds = 0
         watcher.finished_ok.connect(
-            lambda code, seconds, path, game_id=game.id: self._on_process_finished(
-                game_id, int(code), int(seconds), Path(path)
+            lambda code, seconds, path, game_id=game.id, w=watcher: self._on_process_finished(
+                game_id, int(code), int(seconds), Path(path), w
             )
         )
         watcher.finished.connect(lambda worker=watcher: self._cleanup_watcher(worker))
         watcher.start()
         self.watchers.append(watcher)
+        self._ensure_playtime_timer()
         if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
             QTimer.singleShot(
                 1800,
@@ -1350,7 +1352,38 @@ class MainWindow(QMainWindow):
         if dismissed != info.version:
             self._announce_update(info)
 
-    def _on_process_finished(self, game_id: str, code: int, seconds: int, log_path: Path) -> None:
+    def _ensure_playtime_timer(self) -> None:
+        if not hasattr(self, "_playtime_timer") or self._playtime_timer is None:
+            self._playtime_timer = QTimer(self)
+            self._playtime_timer.setInterval(15_000)
+            self._playtime_timer.timeout.connect(self._flush_active_playtime)
+        if not self._playtime_timer.isActive():
+            self._playtime_timer.start()
+
+    def _flush_active_playtime(self) -> None:
+        if not self.watchers:
+            if hasattr(self, "_playtime_timer") and self._playtime_timer is not None:
+                self._playtime_timer.stop()
+            return
+        dirty = False
+        for watcher in list(self.watchers):
+            elapsed = watcher.elapsed_seconds()
+            already = int(getattr(watcher, "_flushed_seconds", 0))
+            delta = elapsed - already
+            if delta >= 5:
+                game = self.store.get(getattr(watcher, "game_id", ""))
+                if game is not None:
+                    if already == 0:
+                        game.touch_play(delta)
+                    else:
+                        game.playtime_seconds += delta
+                        game.last_played = now_iso()
+                    watcher._flushed_seconds = elapsed
+                    dirty = True
+        if dirty:
+            self.store.save_library()
+
+    def _on_process_finished(self, game_id: str, code: int, seconds: int, log_path: Path, watcher=None) -> None:
         if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen" and self.isMinimized():
             self.showNormal()
             self.raise_()
@@ -1358,8 +1391,16 @@ class MainWindow(QMainWindow):
         game = self.store.get(game_id)
         if game is None:
             return
+        already = int(getattr(watcher, "_flushed_seconds", 0)) if watcher is not None else 0
+        remaining = max(0, int(seconds) - already)
         if seconds >= 1:
-            game.touch_play(seconds)
+            if already == 0:
+                game.touch_play(seconds)
+            elif remaining > 0:
+                game.playtime_seconds += remaining
+                game.last_played = now_iso()
+            if watcher is not None:
+                watcher._flushed_seconds = max(already, int(seconds))
             self.store.save_library()
             self._refresh_all()
             if code != 0 and seconds < 30:
