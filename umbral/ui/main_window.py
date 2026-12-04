@@ -1398,7 +1398,7 @@ class MainWindow(QMainWindow):
         self._ensure_playtime_timer()
         if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
             QTimer.singleShot(
-                1800,
+                5000,
                 lambda p=process, s=game.source: self._close_after_launch(p, s),
             )
 

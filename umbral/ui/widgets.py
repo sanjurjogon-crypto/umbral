@@ -1928,7 +1928,7 @@ class LaunchTransitionOverlay(QWidget):
             self._on_black = None
             if cb is not None:
                 cb()
-            QTimer.singleShot(1500, self.fade_out_and_hide)
+            QTimer.singleShot(5200, self.fade_out_and_hide)
 
     def paintEvent(self, event) -> None:
         import time
