@@ -2551,18 +2551,34 @@ class ShelfCanvas(QWidget):
             or abs(inspect_yaw) > 0.5
             or abs(inspect_pitch) > 0.5
         )
-        out_w = max(64, int(round(target.width() * (3.2 if needs_margin else 1.55))))
-        out_h = max(64, int(round(target.height() * (1.90 if needs_margin else 1.35))))
+        if needs_margin:
+            out_w = max(64, int(round(target.width() * 3.2)))
+            out_h = max(64, int(round(target.height() * 1.90)))
+            render_w = out_w
+            render_h = out_h
+            render_tw = target.width()
+            render_th = target.height()
+            ry_step = 0.25
+        else:
+            out_w = max(64, int(round(target.width() * 1.55)))
+            out_h = max(64, int(round(target.height() * 1.35)))
+            render_w = max(64, int(round(base_w * 1.55)))
+            render_h = max(64, int(round(base_h * 1.35)))
+            render_tw = float(base_w)
+            render_th = float(base_h)
+            ry_step = 2.5
         ry = -(turn * 34.0) + (flip * 180.0) + hover_x * 18.0 + inspect_yaw
         rx = -hover_y * 14.0 + inspect_pitch
         light_dir = (
-            round(0.45 + hover_x * 0.55, 2),
-            round(0.72 - hover_y * 0.40, 2),
+            round(0.45 + hover_x * 0.55, 1),
+            round(0.72 - hover_y * 0.40, 1),
             0.90,
         )
         rim_col = item.dominant if self._halo_enabled else QColor(active_style().accent)
         box_rx = rx * (1.0 - pull_t) + 5.0 * pull_t
         box_ry = ry * (1.0 - pull_t) - 18.0 * pull_t
+        q_rx = round(box_rx / ry_step) * ry_step
+        q_ry = round(box_ry / ry_step) * ry_step
         media_rx = inspect_pitch if pull_t > 0.005 else 0.0
         media_ry = inspect_yaw if pull_t > 0.005 else 0.0
         media_spin = self._media_spin if (selected and pull_t > 0.005) else 0.0
@@ -2570,10 +2586,10 @@ class ShelfCanvas(QWidget):
         gl_key = (
             base_w,
             base_h,
-            out_w,
-            out_h,
-            round(box_rx, 1),
-            round(box_ry, 1),
+            render_w,
+            render_h,
+            round(q_rx, 2),
+            round(q_ry, 2),
             round(open_t, 2),
             round(pull_t, 2),
             round(media_rx, 1),
@@ -2614,13 +2630,13 @@ class ShelfCanvas(QWidget):
                 item.profile,
                 front_pix,
                 back_pix,
-                target.width(),
-                target.height(),
-                out_w,
-                out_h,
+                render_tw,
+                render_th,
+                render_w,
+                render_h,
                 dpr,
-                box_rx,
-                box_ry,
+                q_rx,
+                q_ry,
                 light_dir=light_dir,
                 rim_color=rim_col,
                 open_angle=open_t,

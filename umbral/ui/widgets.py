@@ -1635,6 +1635,7 @@ class StartupOverlay(QWidget):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_OpaquePaintEvent, True)
         self._elapsed_ms = 0
         self._total_ms = 3050
         self._start_ts = 0.0

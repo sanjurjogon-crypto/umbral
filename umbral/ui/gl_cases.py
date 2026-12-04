@@ -665,6 +665,7 @@ class Case3DRenderer:
         self._ctx: Optional[QOpenGLContext] = None
         self._surf: Optional[QOffscreenSurface] = None
         self._prog: Optional[QOpenGLShaderProgram] = None
+        self._fbo_cache: dict[tuple[int, int], QOpenGLFramebufferObject] = {}
 
     def _ensure_gl(self) -> bool:
         if self._available is not None:
@@ -786,12 +787,19 @@ class Case3DRenderer:
         try:
             pw = max(64, int(round(out_w * dpr)))
             ph = max(64, int(round(out_h * dpr)))
-            fbo_fmt = QOpenGLFramebufferObjectFormat()
-            fbo_fmt.setAttachment(QOpenGLFramebufferObject.CombinedDepthStencil)
-            fbo_fmt.setSamples(4)
-            fbo = QOpenGLFramebufferObject(pw, ph, fbo_fmt)
-            if not fbo.isValid():
-                return None
+            fbo = self._fbo_cache.get((pw, ph))
+            if fbo is None or not fbo.isValid():
+                fbo_fmt = QOpenGLFramebufferObjectFormat()
+                fbo_fmt.setAttachment(QOpenGLFramebufferObject.CombinedDepthStencil)
+                fbo_fmt.setSamples(4)
+                fbo = QOpenGLFramebufferObject(pw, ph, fbo_fmt)
+                if not fbo.isValid():
+                    return None
+                if len(self._fbo_cache) >= 8:
+                    oldest_key = next(iter(self._fbo_cache))
+                    old_fbo = self._fbo_cache.pop(oldest_key)
+                    old_fbo.release()
+                self._fbo_cache[(pw, ph)] = fbo
 
             fbo.bind()
             gl = self._ctx.functions()
@@ -1162,7 +1170,6 @@ class Case3DRenderer:
         finally:
             if fbo is not None:
                 fbo.release()
-                del fbo
             self._ctx.doneCurrent()
 
 

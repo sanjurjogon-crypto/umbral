@@ -594,17 +594,28 @@ class MainWindow(QMainWindow):
     def _bootstrap_and_reveal(self) -> None:
         if self._closing:
             return
-        self._bootstrap()
+        self._bootstrap(defer_background=True)
         try:
             self.library.canvas.repaint()
             QApplication.processEvents()
         except Exception:
             pass
         if self._startup_overlay is not None and not self._closing:
+            self._startup_overlay.finished.connect(self._start_background_tasks)
             self._startup_overlay.raise_()
             self._startup_overlay.start()
+        else:
+            self._start_background_tasks()
 
-    def _bootstrap(self) -> None:
+    def _start_background_tasks(self) -> None:
+        if self._closing:
+            return
+        self._detect_and_merge()
+        QTimer.singleShot(1200, self._fetch_missing_covers)
+        QTimer.singleShot(1200, self._auto_check_updates)
+        QTimer.singleShot(1200, self._restore_known_update)
+
+    def _bootstrap(self, defer_background: bool = False) -> None:
         if self._closing or self._bootstrapped:
             return
         self._bootstrapped = True
@@ -616,12 +627,10 @@ class MainWindow(QMainWindow):
         notice = getattr(self.store, "recovery_notice", "")
         if notice:
             QTimer.singleShot(2800, lambda text=notice: self.toast.show_message(text, 7000))
-        self._detect_and_merge()
         self.store.settings["first_run"] = False
         self.store.save_settings()
-        QTimer.singleShot(2800, self._fetch_missing_covers)
-        QTimer.singleShot(2800, self._auto_check_updates)
-        QTimer.singleShot(2800, self._restore_known_update)
+        if not defer_background:
+            self._start_background_tasks()
 
     def _fetch_missing_covers(self) -> None:
         if self._closing:
