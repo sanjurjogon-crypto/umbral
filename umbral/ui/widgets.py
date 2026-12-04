@@ -1648,9 +1648,19 @@ class StartupOverlay(QWidget):
         self._timer.setInterval(16)
         self._timer.timeout.connect(self._tick)
 
+    def show_loading(self) -> None:
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, False)
+        self._elapsed_ms = 0
+        self._start_ts = 0.0
+        self._timer.stop()
+        self.show()
+        self.raise_()
+        self.update()
+
     def start(self) -> None:
         import time
 
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self._elapsed_ms = 0
         self._start_ts = time.monotonic()
         self.show()

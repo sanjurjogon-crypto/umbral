@@ -117,8 +117,7 @@ class MainWindow(QMainWindow):
         self._apply_theme()
         self._navigate("library")
         if self._startup_overlay is not None:
-            self._startup_overlay.finished.connect(self._bootstrap)
-            QTimer.singleShot(3250, self._bootstrap)
+            QTimer.singleShot(50, self._bootstrap_and_reveal)
         else:
             QTimer.singleShot(80, self._bootstrap)
 
@@ -422,7 +421,7 @@ class MainWindow(QMainWindow):
             self._startup_overlay.destroyed.connect(
                 lambda _obj=None: setattr(self, "_startup_overlay", None)
             )
-            self._startup_overlay.start()
+            self._startup_overlay.show_loading()
         self._layout_chrome()
 
         search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
@@ -591,6 +590,19 @@ class MainWindow(QMainWindow):
             self._search_clear_action.setIcon(vector_icon("close", current_style.muted, 13))
         for button in self.findChildren(UmbralButton):
             button.refresh_icon()
+
+    def _bootstrap_and_reveal(self) -> None:
+        if self._closing:
+            return
+        self._bootstrap()
+        try:
+            self.library.canvas.repaint()
+            QApplication.processEvents()
+        except Exception:
+            pass
+        if self._startup_overlay is not None and not self._closing:
+            self._startup_overlay.raise_()
+            self._startup_overlay.start()
 
     def _bootstrap(self) -> None:
         if self._closing or self._bootstrapped:
@@ -1272,7 +1284,7 @@ class MainWindow(QMainWindow):
         use_launch_anim = (
             bool(self.store.settings.get("launch_animation", True))
             and not is_reduced_motion()
-            and self.pages.currentWidget() is self.library
+            and self.stack.currentWidget() is self.library
             and current_shelf_game is not None
             and current_shelf_game.id == game.id
         )

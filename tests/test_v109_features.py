@@ -113,3 +113,61 @@ def test_settings_and_shelf_stage_and_stores(tmp_path: Path, monkeypatch) -> Non
 
     keys = {k for k, _label, _found in store_statuses()}
     assert {"steam", "epic", "gog", "xbox", "itch", "battlenet"}.issubset(keys)
+
+
+def test_mainwindow_play_launches_from_shelf_and_startup_overlay(tmp_path: Path, monkeypatch) -> None:
+    _app()
+    monkeypatch.setenv("UMBRAL_DATA_DIR", str(tmp_path))
+    exe = tmp_path / "demo.exe"
+    exe.write_bytes(b"MZ")
+
+    from umbral.ui import main_window as mw_mod
+    from umbral.ui.widgets import StartupOverlay
+
+    win = mw_mod.MainWindow()
+    game = Game(
+        id="demo-pc",
+        title="Demo PC",
+        system="PC",
+        system_key="pc",
+        executable=str(exe),
+        working_dir=str(tmp_path),
+    )
+    win.store.games.append(game)
+    win._refresh_all()
+    win._navigate("library")
+    win.library.canvas.select_game_by_id(game.id)
+
+    launched: list[str] = []
+
+    class DummyProc:
+        pid = 0
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(mw_mod, "launch_game", lambda g: (launched.append(g.id) or DummyProc(), tmp_path / "log.txt"))
+    monkeypatch.setattr(mw_mod, "validate", lambda _g: [])
+
+    # With launch_animation disabled, _play launches immediately
+    win.store.settings["launch_animation"] = False
+    win._play(game)
+    assert launched == ["demo-pc"]
+
+    # With launch_animation enabled, _play uses stack.currentWidget() without AttributeError
+    # and triggers play_launch_animation which launches when animation completes
+    launched.clear()
+    win.watchers.clear()
+    win.store.settings["launch_animation"] = True
+    monkeypatch.setattr(win.library.canvas, "play_launch_animation", lambda cb, enabled=True: cb())
+    win._play(game)
+    assert launched == ["demo-pc"]
+
+    overlay = StartupOverlay(win)
+    overlay.show_loading()
+    assert overlay._elapsed_ms == 0
+    assert overlay._timer.isActive() is False
+    overlay.start()
+    assert overlay._timer.isActive() is True
+    overlay.close()
+    win.close()
