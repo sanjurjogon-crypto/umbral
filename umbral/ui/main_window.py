@@ -51,6 +51,7 @@ from .dialogs import (
     EmulatorSetupDialog,
     GameDetailDialog,
     GameScanDialog,
+    ManualBookletDialog,
 )
 from .gamepad import GamepadWatcher
 from .icons import vector_icon
@@ -369,6 +370,7 @@ class MainWindow(QMainWindow):
             page.context_requested.connect(self._show_game_menu)
             page.add_requested.connect(self._add_game)
         self.library.backdrop_change_requested.connect(self._pick_game_backdrop)
+        self.library.canvas.manual_requested.connect(self._open_manual_booklet)
         self.home.shelf_requested.connect(self._open_in_shelf)
         self.home.delete_many_requested.connect(self._delete_games_batch)
         self.health.rescan_requested.connect(self._rescan)
@@ -1265,6 +1267,29 @@ class MainWindow(QMainWindow):
         if issues:
             self._show_error("No se puede lanzar", "\n".join(issues), game)
             return
+        current_shelf_game = self.library.canvas.current_game()
+        use_launch_anim = (
+            bool(self.store.settings.get("launch_animation", True))
+            and not is_reduced_motion()
+            and self.pages.currentWidget() is self.library
+            and current_shelf_game is not None
+            and current_shelf_game.id == game.id
+        )
+        if use_launch_anim:
+            self.toast.show_message(f"Preparando {game.title}…")
+            self.library.canvas.play_launch_animation(
+                lambda g=game: self._execute_launch(g),
+                enabled=True,
+            )
+            return
+        self._execute_launch(game)
+
+    def _open_manual_booklet(self, game: Game) -> None:
+        dialog = ManualBookletDialog(game, self.store, self)
+        dialog.notes_saved.connect(lambda _gid: self._refresh_all())
+        dialog.exec()
+
+    def _execute_launch(self, game: Game) -> None:
         try:
             process, log_path = launch_game(game)
         except LaunchError as error:

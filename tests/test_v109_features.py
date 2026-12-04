@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtGui import QColor, QImage
+from PySide6.QtWidgets import QApplication
+
+from umbral.models import Game
+from umbral.store import Store
+from umbral.ui.cases import case_profile
+from umbral.ui.dialogs import ManualBookletDialog
+from umbral.ui.gl_cases import _build_hinge_cylinder, _mat4_rotate_z
+from umbral.ui.media_templates import build_manual_cover_image
+from umbral.ui.pages import SettingsPage
+
+
+def _app() -> QApplication:
+    return QApplication.instance() or QApplication([])
+
+
+def test_manual_cover_and_hinge_geometry() -> None:
+    _app()
+    cover = QImage(128, 180, QImage.Format_RGBA8888)
+    cover.fill(QColor("#1d4ed8"))
+    profile = case_profile(Game(id="er", title="Elden Ring", system="PS5", system_key="ps5"))
+    manual = build_manual_cover_image(cover, profile, "Elden Ring")
+    assert not manual.isNull()
+    assert manual.width() == 256
+    assert manual.height() == 352
+
+    hinge = _build_hinge_cylinder(0.9, 0.025, segments=12)
+    assert hinge.ndim == 2
+    assert hinge.shape[0] == 12 * 6
+    assert hinge.shape[1] == 8
+
+    rot = _mat4_rotate_z(90.0)
+    assert abs(float(rot[0, 1]) + 1.0) < 1e-5
+    assert abs(float(rot[1, 0]) - 1.0) < 1e-5
+
+
+def test_manual_booklet_dialog_pages_and_notes(tmp_path: Path, monkeypatch) -> None:
+    _app()
+    monkeypatch.setenv("UMBRAL_DATA_DIR", str(tmp_path))
+    store = Store()
+    game = Game(
+        id="elden-ring",
+        title="Elden Ring",
+        system="PC",
+        system_key="pc",
+        genre="Action RPG",
+        year=2022,
+        description="Rise, Tarnished.",
+    )
+    store.games.append(game)
+    store.save_library()
+
+    dlg = ManualBookletDialog(game, store)
+    assert dlg.stack.count() == 3
+    assert dlg.stack.currentIndex() == 0
+    dlg._go(1)
+    assert dlg.stack.currentIndex() == 1
+    dlg._go(1)
+    assert dlg.stack.currentIndex() == 2
+    dlg.notes_edit.setPlainText("Usar escudo medio contra Margit")
+    dlg._save_notes()
+    assert game.notes == "Usar escudo medio contra Margit"
+    dlg.close()
+
+
+def test_settings_launch_animation_toggle(tmp_path: Path, monkeypatch) -> None:
+    _app()
+    monkeypatch.setenv("UMBRAL_DATA_DIR", str(tmp_path))
+    store = Store()
+    page = SettingsPage(store)
+    page.refresh()
+    assert page.launch_anim_check.isChecked() is True
+    page.launch_anim_check.setChecked(False)
+    assert store.settings["launch_animation"] is False
+    page.close()

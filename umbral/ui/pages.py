@@ -1912,6 +1912,12 @@ class SettingsPage(QWidget):
         reduce_anim_check.toggled.connect(self._toggle_reduce_animations)
         self.reduce_anim_check = reduce_anim_check
         layout.addWidget(reduce_anim_check)
+
+        launch_anim_check = QCheckBox("Animación 3D al iniciar juego (abrir caja y girar disco)")
+        launch_anim_check.setChecked(bool(self.store.settings.get("launch_animation", True)))
+        launch_anim_check.toggled.connect(self._toggle_launch_animation)
+        self.launch_anim_check = launch_anim_check
+        layout.addWidget(launch_anim_check)
         layout.addStretch(1)
         return container
 
@@ -2166,6 +2172,10 @@ class SettingsPage(QWidget):
         self.store.settings["reduce_animations"] = bool(checked)
         self.store.save_settings()
         self.reduce_animations_changed.emit(bool(checked))
+
+    def _toggle_launch_animation(self, checked: bool) -> None:
+        self.store.settings["launch_animation"] = bool(checked)
+        self.store.save_settings()
 
     def _add_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Selecciona una carpeta de juegos")

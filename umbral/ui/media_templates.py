@@ -510,6 +510,64 @@ def build_interior_lid_image(profile: CaseProfile) -> QImage:
     return img.convertToFormat(QImage.Format_RGBA8888)
 
 
+def build_manual_cover_image(cover_img: QImage, profile: CaseProfile, title: str = "") -> QImage:
+    """Render a crisp printed game manual / booklet cover tucked inside the left lid."""
+    w, h = 256, 352
+    img = QImage(w, h, QImage.Format_RGBA8888)
+    img.fill(QColor("#111622"))
+
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+
+    if not cover_img.isNull():
+        p.save()
+        p.setOpacity(0.88)
+        _draw_cover_fit(p, QRectF(0, 0, w, h), cover_img)
+        p.restore()
+
+    top_grad = QLinearGradient(0, 0, 0, 84)
+    top_grad.setColorAt(0.0, QColor(10, 14, 22, 230))
+    top_grad.setColorAt(1.0, QColor(10, 14, 22, 0))
+    p.fillRect(0, 0, w, 84, top_grad)
+
+    bot_grad = QLinearGradient(0, h - 108, 0, h)
+    bot_grad.setColorAt(0.0, QColor(10, 14, 22, 0))
+    bot_grad.setColorAt(0.45, QColor(10, 14, 22, 195))
+    bot_grad.setColorAt(1.0, QColor(10, 14, 22, 242))
+    p.fillRect(0, h - 108, w, 108, bot_grad)
+
+    accent = QColor(profile.shell_color or "#3b82f6")
+    p.fillRect(QRectF(0, 0, 8, h), accent)
+
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(15, 23, 42, 220))
+    p.drawRoundedRect(QRectF(18, 16, 118, 24), 6, 6)
+    p.setPen(QColor("#f8fafc"))
+    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+    p.drawText(QRectF(18, 16, 118, 24), Qt.AlignCenter, "MANUAL")
+
+    clean_title = (title or "").strip()
+    if clean_title:
+        p.setPen(QColor("#f8fafc"))
+        p.setFont(QFont("Segoe UI", 11, QFont.Bold))
+        p.drawText(
+            QRectF(18, h - 78, w - 32, 46),
+            Qt.AlignLeft | Qt.AlignBottom | Qt.TextWordWrap,
+            clean_title,
+        )
+
+    p.setPen(QColor(203, 213, 225, 200))
+    p.setFont(QFont("Segoe UI", 7, QFont.DemiBold))
+    p.drawText(QRectF(18, h - 26, w - 32, 16), Qt.AlignLeft | Qt.AlignVCenter, "LIBRETO DE INSTRUCCIONES")
+
+    p.setPen(QPen(QColor(255, 255, 255, 45), 2.0))
+    p.setBrush(Qt.NoBrush)
+    p.drawRect(QRectF(1, 1, w - 2, h - 2))
+    p.end()
+    return img.convertToFormat(QImage.Format_RGBA8888)
+
+
 def build_disc_back_image(profile: CaseProfile) -> QImage:
     """Render the authentic data-side underside of a disc (PS1 black, PS3 violet, DVD silver)."""
     key = (profile.key or "").strip().lower()

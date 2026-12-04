@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSpinBox,
+    QStackedWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -1681,3 +1682,175 @@ class GameScanDialog(QDialog):
                 selected.append(item)
         self.add_requested.emit(selected)
         super().accept()
+
+
+class ManualBookletDialog(QDialog):
+    """Interactive 3-page game manual / booklet viewer opened from the left half of an open 3D case."""
+
+    notes_saved = Signal(str)
+
+    def __init__(self, game: Game, store: Store, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.game = game
+        self.store = store
+        self.setWindowTitle(f"Libreto — {game.title}")
+        self.resize(680, 500)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 18)
+        root.setSpacing(14)
+
+        header = QHBoxLayout()
+        header.setSpacing(10)
+        badge = QLabel("LIBRETO DEL JUEGO")
+        badge.setObjectName("chip")
+        header.addWidget(badge)
+        title_lbl = QLabel(game.title)
+        title_lbl.setObjectName("dialogTitle")
+        header.addWidget(title_lbl, 1)
+        root.addLayout(header)
+
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_cover_page())
+        self.stack.addWidget(self._build_synopsis_page())
+        self.stack.addWidget(self._build_notes_page())
+        root.addWidget(self.stack, 1)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(10)
+        self.prev_btn = QPushButton("◀ Anterior")
+        self.prev_btn.clicked.connect(lambda: self._go(-1))
+        footer.addWidget(self.prev_btn)
+
+        self.page_lbl = QLabel("Página 1 de 3 · Portada y ficha")
+        self.page_lbl.setObjectName("muted")
+        self.page_lbl.setAlignment(Qt.AlignCenter)
+        footer.addWidget(self.page_lbl, 1)
+
+        self.next_btn = QPushButton("Siguiente ▶")
+        self.next_btn.clicked.connect(lambda: self._go(1))
+        footer.addWidget(self.next_btn)
+
+        close_btn = QPushButton("Cerrar")
+        close_btn.clicked.connect(self.accept)
+        footer.addWidget(close_btn)
+        root.addLayout(footer)
+        self._sync_nav()
+
+    def _build_cover_page(self) -> QWidget:
+        page = QFrame()
+        page.setObjectName("panel")
+        row = QHBoxLayout(page)
+        row.setContentsMargins(20, 20, 20, 20)
+        row.setSpacing(22)
+
+        cover = CoverArt(self.game, width=185, height=255)
+        row.addWidget(cover, 0, Qt.AlignTop)
+
+        info = QVBoxLayout()
+        info.setSpacing(8)
+        name = QLabel(self.game.title)
+        name.setWordWrap(True)
+        name_font = QFont("Segoe UI", 16, QFont.Bold)
+        name.setFont(name_font)
+        info.addWidget(name)
+
+        state_map = {"finished": "Completado", "playing": "Jugando", "unplayed": "Pendiente"}
+        rows = [
+            ("Plataforma", self.game.system or "PC"),
+            ("Género", self.game.genre or "Sin especificar"),
+            ("Año", str(self.game.year) if self.game.year else "—"),
+            ("Estado", state_map.get(self.game.state, "Pendiente")),
+            ("Tiempo jugado", self.game.playtime_text),
+            ("Sesiones", str(self.game.sessions)),
+            ("Última vez", self.game.last_played_text),
+        ]
+        if self.game.emulator:
+            rows.append(("Emulador / Lanzador", self.game.emulator))
+
+        for label, value in rows:
+            line = QHBoxLayout()
+            k = QLabel(f"{label}:")
+            k.setObjectName("muted")
+            k.setMinimumWidth(145)
+            v = QLabel(value)
+            v.setWordWrap(True)
+            line.addWidget(k)
+            line.addWidget(v, 1)
+            info.addLayout(line)
+        info.addStretch(1)
+        row.addLayout(info, 1)
+        return page
+
+    def _build_synopsis_page(self) -> QWidget:
+        page = QFrame()
+        page.setObjectName("panel")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(10)
+
+        heading = QLabel("Sinopsis")
+        heading.setFont(QFont("Segoe UI", 13, QFont.Bold))
+        layout.addWidget(heading)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        body_wrap = QWidget()
+        body_lay = QVBoxLayout(body_wrap)
+        body_lay.setContentsMargins(0, 0, 8, 0)
+        synopsis_text = (self.game.description or "").strip() or "Este juego aún no tiene sinopsis registrada."
+        body = QLabel(synopsis_text)
+        body.setWordWrap(True)
+        body.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        body.setFont(QFont("Segoe UI", 10))
+        body_lay.addWidget(body)
+        body_lay.addStretch(1)
+        scroll.setWidget(body_wrap)
+        layout.addWidget(scroll, 1)
+        return page
+
+    def _build_notes_page(self) -> QWidget:
+        page = QFrame()
+        page.setObjectName("panel")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(10)
+
+        heading = QLabel("Notas personales y controles")
+        heading.setFont(QFont("Segoe UI", 13, QFont.Bold))
+        layout.addWidget(heading)
+
+        self.notes_edit = QPlainTextEdit()
+        self.notes_edit.setPlaceholderText("Apunta controles, trucos, contraseñas o progreso personal…")
+        self.notes_edit.setPlainText(self.game.notes or "")
+        layout.addWidget(self.notes_edit, 1)
+
+        bar = QHBoxLayout()
+        self.notes_status = QLabel("")
+        self.notes_status.setObjectName("muted")
+        bar.addWidget(self.notes_status, 1)
+        save_btn = QPushButton("Guardar notas")
+        save_btn.setObjectName("accentButton")
+        save_btn.clicked.connect(self._save_notes)
+        bar.addWidget(save_btn)
+        layout.addLayout(bar)
+        return page
+
+    def _save_notes(self) -> None:
+        self.game.notes = self.notes_edit.toPlainText().strip()
+        self.store.save_library()
+        self.notes_status.setText("Notas guardadas.")
+        self.notes_saved.emit(self.game.id)
+
+    def _go(self, delta: int) -> None:
+        idx = max(0, min(self.stack.count() - 1, self.stack.currentIndex() + delta))
+        self.stack.setCurrentIndex(idx)
+        self._sync_nav()
+
+    def _sync_nav(self) -> None:
+        idx = self.stack.currentIndex()
+        titles = ["Portada y ficha", "Sinopsis", "Notas personales"]
+        self.page_lbl.setText(f"Página {idx + 1} de {self.stack.count()} · {titles[idx]}")
+        self.prev_btn.setEnabled(idx > 0)
+        self.next_btn.setEnabled(idx < self.stack.count() - 1)

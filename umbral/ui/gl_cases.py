@@ -40,6 +40,7 @@ from .media_templates import (
     build_disc_back_image,
     build_disc_image,
     build_interior_lid_image,
+    build_manual_cover_image,
     build_tray_image,
     cartridge_box_layout,
     cartridge_shape_info,
@@ -151,6 +152,38 @@ def _mat4_rotate_x(deg: float) -> np.ndarray:
     m[1, 1], m[1, 2] = c, -s
     m[2, 1], m[2, 2] = s, c
     return m
+
+
+def _mat4_rotate_z(deg: float) -> np.ndarray:
+    r = math.radians(deg)
+    c, s = math.cos(r), math.sin(r)
+    m = np.eye(4, dtype=np.float32)
+    m[0, 0], m[0, 1] = c, -s
+    m[1, 0], m[1, 1] = s, c
+    return m
+
+
+def _build_hinge_cylinder(h: float, radius: float, segments: int = 12) -> np.ndarray:
+    """Vertical living-hinge bridge cylinder along the spine axis to seal open-case seams."""
+    hh = h * 0.5
+    verts: list[tuple[float, ...]] = []
+    for i in range(segments):
+        a0 = 2.0 * math.pi * i / segments
+        a1 = 2.0 * math.pi * (i + 1) / segments
+        x0, z0 = radius * math.cos(a0), radius * math.sin(a0)
+        x1, z1 = radius * math.cos(a1), radius * math.sin(a1)
+        nx0, nz0 = math.cos(a0), math.sin(a0)
+        nx1, nz1 = math.cos(a1), math.sin(a1)
+        u0, u1 = i / segments, (i + 1) / segments
+        verts.extend([
+            (x0, -hh, z0, nx0, 0.0, nz0, u0, 1.0),
+            (x1, -hh, z1, nx1, 0.0, nz1, u1, 1.0),
+            (x1, hh, z1, nx1, 0.0, nz1, u1, 0.0),
+            (x0, -hh, z0, nx0, 0.0, nz0, u0, 1.0),
+            (x1, hh, z1, nx1, 0.0, nz1, u1, 0.0),
+            (x0, hh, z0, nx0, 0.0, nz0, u0, 0.0),
+        ])
+    return np.array(verts, dtype=np.float32)
 
 
 def _rounded_rect_loop(w: float, h: float, radius: float, arc_steps: int) -> list[tuple[float, float, float, float]]:
@@ -741,6 +774,7 @@ class Case3DRenderer:
         media_pull: float = 0.0,
         media_rx: float = 0.0,
         media_ry: float = 0.0,
+        media_spin: float = 0.0,
     ) -> Optional[QPixmap]:
         if not self._ensure_gl() or self._ctx is None or self._surf is None or self._prog is None:
             return None
@@ -1004,6 +1038,7 @@ class Case3DRenderer:
                             0.0,
                             rest_z * (1.0 - pull_t),
                         )
+                        @ _mat4_rotate_z(media_spin)
                     )
                     media_mvp = proj @ media_m
                     media_nmat = media_m[:3, :3]
@@ -1060,8 +1095,18 @@ class Case3DRenderer:
                             media_nmat,
                         )
 
+                # Continuous living-hinge bridge at spine (-box_w * 0.5, 0, 0) to seal seam cleanly
+                hinge_m = model @ _mat4_translate(-box_w * 0.5, 0.0, 0.0)
+                self._draw_part(
+                    gl,
+                    _build_hinge_cylinder(max(0.1, box_h - corner_r * 0.85), max(0.008, half_d * 0.46)),
+                    spine_img,
+                    proj @ hinge_m,
+                    hinge_m[:3, :3],
+                )
+
                 # Hinged front lid (half-thickness) opening flat around spine (-box_w * 0.5, 0, 0)
-                lid_deg = -172.0 * open_t
+                lid_deg = -174.0 * open_t
                 lid_z = half_d * 0.5
                 lid_mesh = _build_rounded_case_mesh(
                     box_w, box_h, lid_d, corner_radius=corner_r, bevel=0.004,
@@ -1080,11 +1125,32 @@ class Case3DRenderer:
                 for face_name, verts in lid_mesh.items():
                     self._draw_part(gl, verts, lid_tex[face_name], lid_mvp, lid_nmat)
 
-                # Two 3D manual clips on the opaque inner left face
+                # 3D printed manual / booklet tucked under the inner-left clips
+                manual_img = build_manual_cover_image(raw_cover_img, profile, game_title)
+                manual_w = box_w * 0.78
+                manual_h = box_h * 0.82
+                manual_d = 0.010
+                manual_m = lid_pivot @ _mat4_translate(-box_w * 0.03, 0.0, -lid_d * 0.5 - manual_d * 0.5 - 0.002)
+                self._draw_part(
+                    gl,
+                    _build_flat_quad(manual_w, manual_h, -manual_d * 0.5 - 0.001, facing=-1.0),
+                    manual_img,
+                    proj @ manual_m,
+                    manual_m[:3, :3],
+                )
+                self._draw_part(
+                    gl,
+                    _build_simple_box(manual_w, manual_h, manual_d),
+                    _solid_rgba_image("#e2e8f0"),
+                    proj @ manual_m,
+                    manual_m[:3, :3],
+                )
+
+                # Two 3D manual clips on the opaque inner left face holding the booklet
                 clip_img = _solid_rgba_image("#111827")
                 clip_verts = _build_simple_box(box_w * 0.08, box_h * 0.032, 0.010)
                 for cy in (box_h * 0.30, -box_h * 0.30):
-                    clip_m = lid_pivot @ _mat4_translate(box_w * 0.34, cy, -lid_d * 0.5 - 0.005)
+                    clip_m = lid_pivot @ _mat4_translate(box_w * 0.34, cy, -lid_d * 0.5 - 0.016)
                     self._draw_part(gl, clip_verts, clip_img, proj @ clip_m, clip_m[:3, :3])
 
             self._prog.release()
