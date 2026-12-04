@@ -329,13 +329,14 @@ class HomePage(QWidget):
             return
         total = len(games)
         hours = sum(max(0, int(g.playtime_seconds)) for g in games) / 3600.0
+        sessions = sum(max(0, int(g.sessions)) for g in games)
         playing = sum(1 for g in games if g.state == "playing")
         completed = sum(1 for g in games if g.state == "finished")
         favs = sum(1 for g in games if g.favorite)
         hours_txt = f"{hours:.1f} h" if hours >= 0.1 else "0 h"
         self._summary_label.setText(
-            f"{total} juegos  ·  {hours_txt} jugadas  ·  {playing} en curso  ·  "
-            f"{completed} terminados  ·  {favs} favoritos"
+            f"{total} juegos  ·  {hours_txt} jugadas ({sessions} sesiones)  ·  "
+            f"{playing} en curso  ·  {completed} terminados  ·  {favs} favoritos"
         )
         self.view_3d_button.setEnabled(self._hero_game is not None)
         self.surprise_button.setEnabled(total > 0)
@@ -1633,6 +1634,7 @@ class SettingsPage(QWidget):
     unhide_path_requested = Signal(str)
     halo_changed = Signal(bool)
     reduce_animations_changed = Signal(bool)
+    stage_changed = Signal(str)
     check_updates = Signal()
     install_update = Signal()
     later_update = Signal()
@@ -1906,6 +1908,29 @@ class SettingsPage(QWidget):
         self.sounds_check = sounds_check
         layout.addWidget(sounds_check)
 
+        stage_row = QHBoxLayout()
+        stage_row.setSpacing(10)
+        stage_lbl = QLabel("Escenario / suelo 3D:")
+        stage_row.addWidget(stage_lbl)
+        stage_combo = QComboBox()
+        stage_options = [
+            ("default", "Cristal esmerilado (Tema)"),
+            ("wood", "Madera oscura cálida"),
+            ("dark_glass", "Obsidiana / Cristal negro"),
+            ("led_showcase", "Vitrina LED"),
+            ("minimal", "Minimalista mate"),
+        ]
+        for key, label in stage_options:
+            stage_combo.addItem(label, key)
+        cur_stage = str(self.store.settings.get("shelf_stage", "default"))
+        idx = stage_combo.findData(cur_stage)
+        stage_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        stage_combo.currentIndexChanged.connect(self._change_stage)
+        self.stage_combo = stage_combo
+        stage_row.addWidget(stage_combo)
+        stage_row.addStretch(1)
+        layout.addLayout(stage_row)
+
         layout.addWidget(SectionHeader("Animaciones"))
         reduce_anim_check = QCheckBox("Reducir animaciones (transiciones instantáneas)")
         reduce_anim_check.setChecked(bool(self.store.settings.get("reduce_animations", False)))
@@ -2176,6 +2201,12 @@ class SettingsPage(QWidget):
     def _toggle_launch_animation(self, checked: bool) -> None:
         self.store.settings["launch_animation"] = bool(checked)
         self.store.save_settings()
+
+    def _change_stage(self) -> None:
+        stage = str(self.stage_combo.currentData() or "default")
+        self.store.settings["shelf_stage"] = stage
+        self.store.save_settings()
+        self.stage_changed.emit(stage)
 
     def _add_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Selecciona una carpeta de juegos")

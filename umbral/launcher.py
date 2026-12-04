@@ -145,6 +145,27 @@ def launch_game(game: Game) -> tuple[subprocess.Popen, Path]:
     return process, log_path
 
 
+def windows_idle_seconds() -> float:
+    """Return seconds since last keyboard/mouse input on Windows (0.0 elsewhere)."""
+    if os.name != "nt":
+        return 0.0
+    try:
+        import ctypes
+
+        class LASTINPUTINFO(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+        lii = LASTINPUTINFO()
+        lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
+            return 0.0
+        tick = ctypes.windll.kernel32.GetTickCount() & 0xFFFFFFFF
+        elapsed_ms = (tick - lii.dwTime) & 0xFFFFFFFF
+        return float(elapsed_ms) / 1000.0
+    except Exception:
+        return 0.0
+
+
 class ProcessWatcher(QThread):
     finished_ok = Signal(int, int, str)
 
@@ -154,8 +175,17 @@ class ProcessWatcher(QThread):
         self._log_path = str(log_path)
         self.game_id = game_id
         self.started_at = time.monotonic()
+        self._active_seconds = 0.0
+        self._last_sample = self.started_at
         self._job = create_job_for_process(self._process)
         self._stop = threading.Event()
+
+    def _sample_active(self) -> None:
+        now = time.monotonic()
+        dt = max(0.0, now - self._last_sample)
+        self._last_sample = now
+        if windows_idle_seconds() < 300.0:
+            self._active_seconds += dt
 
     def _close_job(self) -> None:
         job = self._job
@@ -168,18 +198,20 @@ class ProcessWatcher(QThread):
         self._close_job()
 
     def elapsed_seconds(self) -> int:
-        return max(1, int(time.monotonic() - self.started_at))
+        self._sample_active()
+        return max(1, int(round(self._active_seconds)))
 
     def run(self) -> None:
         try:
             while not self._stop.is_set():
+                self._sample_active()
                 code = self._process.poll()
                 if code is not None:
                     wait_for_job(self._job, stop_event=self._stop)
                     if not self._stop.is_set():
                         self.finished_ok.emit(int(code), self.elapsed_seconds(), self._log_path)
                     return
-                self._stop.wait(0.2)
+                self._stop.wait(0.5)
         finally:
             self._close_job()
 
@@ -267,6 +299,8 @@ class SteamWatcher(QThread):
         self._poll_interval = poll_interval
         self._working_dir = str(working_dir or "").strip()
         self._started_at: Optional[float] = None
+        self._active_seconds = 0.0
+        self._last_sample: Optional[float] = None
         self._stop_event = threading.Event()
 
     def _dir_process_running(self) -> bool:
@@ -299,10 +333,23 @@ class SteamWatcher(QThread):
     def stop(self) -> None:
         self._stop_event.set()
 
+    def _sample_active(self) -> None:
+        if self._started_at is None:
+            return
+        now = time.monotonic()
+        if self._last_sample is None:
+            self._last_sample = now
+            return
+        dt = max(0.0, now - self._last_sample)
+        self._last_sample = now
+        if windows_idle_seconds() < 300.0:
+            self._active_seconds += dt
+
     def elapsed_seconds(self) -> int:
         if self._started_at is None:
             return 0
-        return max(1, int(time.monotonic() - self._started_at))
+        self._sample_active()
+        return max(1, int(round(self._active_seconds)))
 
     def run(self) -> None:
         deadline = time.monotonic() + self._launch_timeout
@@ -310,6 +357,7 @@ class SteamWatcher(QThread):
             running, updating = _steam_app_state(self.app_id)
             if running or self._dir_process_running():
                 self._started_at = time.monotonic()
+                self._last_sample = self._started_at
                 break
             if updating:
                 deadline = max(deadline, time.monotonic() + 30.0)
@@ -321,6 +369,7 @@ class SteamWatcher(QThread):
             return
 
         while not self._stop_event.is_set():
+            self._sample_active()
             running, _updating = _steam_app_state(self.app_id)
             if not running and not self._dir_process_running():
                 self.finished_ok.emit(0, self.elapsed_seconds(), self._log_path)

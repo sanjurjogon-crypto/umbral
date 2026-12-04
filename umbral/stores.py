@@ -656,16 +656,165 @@ def gog_games(scan_folders: Iterable[str] | None = None) -> list[Game]:
     return list(games.values())
 
 
+def xbox_roots() -> list[Path]:
+    roots: list[Path] = []
+    if os.name != "nt":
+        return roots
+    for drive in ("C", "D", "E", "F", "G"):
+        cand = Path(f"{drive}:\\XboxGames")
+        if cand.is_dir():
+            roots.append(cand)
+    return roots
+
+
+def xbox_games() -> list[Game]:
+    games: dict[str, Game] = {}
+    for root in xbox_roots():
+        try:
+            entries = sorted(root.iterdir())
+        except OSError:
+            continue
+        for folder in entries:
+            if not folder.is_dir():
+                continue
+            content_dir = folder / "Content"
+            search_dir = content_dir if content_dir.is_dir() else folder
+            exe = _epic_executable(search_dir, folder.name)
+            if exe is None:
+                continue
+            title = folder.name.strip()
+            gid = slugify(f"xbox-{title}")
+            if gid not in games:
+                games[gid] = Game(
+                    id=gid,
+                    title=title,
+                    system="PC · Xbox / Game Pass",
+                    system_key="pc",
+                    executable=str(exe),
+                    working_dir=str(exe.parent),
+                    source="xbox",
+                    notes="Detectado desde XboxGames.",
+                )
+    return list(games.values())
+
+
+def itch_games() -> list[Game]:
+    games: dict[str, Game] = {}
+    if os.name != "nt":
+        return []
+    appdata = os.environ.get("APPDATA", "")
+    if not appdata:
+        return []
+    apps_dir = Path(appdata) / "itch" / "apps"
+    if not apps_dir.is_dir():
+        return []
+    try:
+        entries = sorted(apps_dir.iterdir())
+    except OSError:
+        return []
+    for folder in entries:
+        if not folder.is_dir():
+            continue
+        exe = _epic_executable(folder, folder.name)
+        if exe is None:
+            continue
+        title = folder.name.replace("-", " ").replace("_", " ").strip().title()
+        gid = slugify(f"itch-{folder.name}")
+        if gid not in games:
+            games[gid] = Game(
+                id=gid,
+                title=title,
+                system="PC · itch.io",
+                system_key="pc",
+                executable=str(exe),
+                working_dir=str(exe.parent),
+                source="itch",
+                notes="Detectado desde itch.io.",
+            )
+    return list(games.values())
+
+
+def battlenet_games() -> list[Game]:
+    games: dict[str, Game] = {}
+    if os.name != "nt":
+        return []
+    try:
+        import winreg
+    except ImportError:
+        return []
+    reg_paths = [
+        r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+    ]
+    for reg_path in reg_paths:
+        try:
+            root_key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, reg_path)
+        except OSError:
+            continue
+        with root_key:
+            idx = 0
+            while True:
+                try:
+                    sub_name = winreg.EnumKey(root_key, idx)
+                    idx += 1
+                except OSError:
+                    break
+                try:
+                    with winreg.OpenKey(root_key, sub_name) as sub:
+                        pub, _ = winreg.QueryValueEx(sub, "Publisher")
+                        if "blizzard" not in str(pub).lower():
+                            continue
+                        name, _ = winreg.QueryValueEx(sub, "DisplayName")
+                        loc, _ = winreg.QueryValueEx(sub, "InstallLocation")
+                        title = str(name).strip()
+                        if not title or "battle.net" in title.lower():
+                            continue
+                        folder = Path(str(loc))
+                        if not folder.is_dir():
+                            continue
+                        exe = _epic_executable(folder, title)
+                        if exe is None:
+                            continue
+                        gid = slugify(f"bnet-{title}")
+                        if gid not in games:
+                            games[gid] = Game(
+                                id=gid,
+                                title=title,
+                                system="PC · Battle.net",
+                                system_key="pc",
+                                executable=str(exe),
+                                working_dir=str(exe.parent),
+                                source="battlenet",
+                                notes="Detectado desde Battle.net.",
+                            )
+                except OSError:
+                    continue
+    return list(games.values())
+
+
 def store_games(scan_folders: Iterable[str] | None = None) -> list[Game]:
-    return [*steam_games(), *epic_games(), *gog_games(scan_folders)]
+    return [
+        *steam_games(),
+        *epic_games(),
+        *gog_games(scan_folders),
+        *xbox_games(),
+        *itch_games(),
+        *battlenet_games(),
+    ]
 
 
 def store_statuses() -> list[tuple[str, str, bool]]:
     steam_found = bool(steam_roots())
     epic_found = epic_manifests_dir().is_dir() or bool(epic_install_roots())
     gog_found = bool(gog_roots()) or bool(_gog_registry_games())
+    xbox_found = bool(xbox_roots())
+    itch_found = bool(os.environ.get("APPDATA")) and (Path(os.environ["APPDATA"]) / "itch").is_dir()
+    bnet_found = Path(r"C:\Program Files (x86)\Battle.net").is_dir() or bool(battlenet_games())
     return [
         ("steam", "Steam", steam_found),
         ("epic", "Epic Games", epic_found),
         ("gog", "GOG", gog_found),
+        ("xbox", "Xbox / Game Pass", xbox_found),
+        ("itch", "itch.io", itch_found),
+        ("battlenet", "Battle.net", bnet_found),
     ]

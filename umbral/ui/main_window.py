@@ -383,6 +383,7 @@ class MainWindow(QMainWindow):
         self.settings_page.accent_changed.connect(self._set_accent)
         self.settings_page.style_changed.connect(self._set_style)
         self.settings_page.halo_changed.connect(self._set_halo)
+        self.settings_page.stage_changed.connect(self._set_stage)
         self.settings_page.reduce_animations_changed.connect(self._set_reduced_motion)
         self.settings_page.open_data.connect(self._open_data)
         self.settings_page.export_diagnostics.connect(self._export_diagnostics)
@@ -2020,6 +2021,10 @@ class MainWindow(QMainWindow):
 
     def _set_halo(self, enabled: bool) -> None:
         self.library.canvas.set_halo_enabled(enabled)
+
+    def _set_stage(self, stage: str) -> None:
+        self.library.canvas.set_stage_style(stage)
+        self.toast.show_message("Escenario 3D actualizado.")
 
     def _set_reduced_motion(self, enabled: bool) -> None:
         set_reduced_motion(enabled)

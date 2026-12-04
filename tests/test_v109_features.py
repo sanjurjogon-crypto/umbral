@@ -8,13 +8,16 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
 
+from umbral.launcher import windows_idle_seconds
 from umbral.models import Game
 from umbral.store import Store
+from umbral.stores import store_statuses
 from umbral.ui.cases import case_profile
 from umbral.ui.dialogs import ManualBookletDialog
 from umbral.ui.gl_cases import _build_hinge_cylinder, _mat4_rotate_z
 from umbral.ui.media_templates import build_manual_cover_image
 from umbral.ui.pages import SettingsPage
+from umbral.ui.shelf import ShelfCanvas
 
 
 def _app() -> QApplication:
@@ -41,6 +44,22 @@ def test_manual_cover_and_hinge_geometry() -> None:
     assert abs(float(rot[1, 0]) - 1.0) < 1e-5
 
 
+def test_case_style_override_and_session_history() -> None:
+    game = Game(id="zelda", title="Zelda", system="Switch", system_key="switch", case_style="steelbook")
+    assert case_profile(game).key == "steelbook"
+    game.case_style = "switch_red"
+    assert case_profile(game).key == "switch_red"
+    game.case_style = "collectors"
+    assert case_profile(game).key == "collectors"
+
+    game.touch_play(125)
+    assert game.playtime_seconds == 125
+    assert game.sessions == 1
+    assert len(game.session_history) == 1
+    assert game.session_history[0]["duration"] == 125
+    assert windows_idle_seconds() >= 0.0
+
+
 def test_manual_booklet_dialog_pages_and_notes(tmp_path: Path, monkeypatch) -> None:
     _app()
     monkeypatch.setenv("UMBRAL_DATA_DIR", str(tmp_path))
@@ -54,6 +73,7 @@ def test_manual_booklet_dialog_pages_and_notes(tmp_path: Path, monkeypatch) -> N
         year=2022,
         description="Rise, Tarnished.",
     )
+    game.touch_play(600)
     store.games.append(game)
     store.save_library()
 
@@ -70,7 +90,7 @@ def test_manual_booklet_dialog_pages_and_notes(tmp_path: Path, monkeypatch) -> N
     dlg.close()
 
 
-def test_settings_launch_animation_toggle(tmp_path: Path, monkeypatch) -> None:
+def test_settings_and_shelf_stage_and_stores(tmp_path: Path, monkeypatch) -> None:
     _app()
     monkeypatch.setenv("UMBRAL_DATA_DIR", str(tmp_path))
     store = Store()
@@ -79,4 +99,17 @@ def test_settings_launch_animation_toggle(tmp_path: Path, monkeypatch) -> None:
     assert page.launch_anim_check.isChecked() is True
     page.launch_anim_check.setChecked(False)
     assert store.settings["launch_animation"] is False
+
+    idx = page.stage_combo.findData("led_showcase")
+    assert idx >= 0
+    page.stage_combo.setCurrentIndex(idx)
+    assert store.settings["shelf_stage"] == "led_showcase"
     page.close()
+
+    canvas = ShelfCanvas()
+    canvas.set_stage_style("wood")
+    assert canvas._stage_style == "wood"
+    canvas.close()
+
+    keys = {k for k, _label, _found in store_statuses()}
+    assert {"steam", "epic", "gog", "xbox", "itch", "battlenet"}.issubset(keys)

@@ -51,6 +51,8 @@ class Game:
     tags: list[str] = field(default_factory=list)
     back_cover: str = ""
     manual_path: str = ""
+    case_style: str = ""
+    session_history: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.added_at:
@@ -153,12 +155,21 @@ class Game:
             return "playing"
         return "unplayed"
 
-    def touch_play(self, seconds: int) -> None:
-        self.playtime_seconds += max(1, int(seconds))
+    def touch_play(self, seconds: int, started_at: str = "", ended_at: str = "") -> None:
+        dur = max(1, int(seconds))
+        self.playtime_seconds += dur
         self.sessions += 1
-        self.last_played = now_iso()
+        ended = ended_at or now_iso()
+        self.last_played = ended
         if self.progress == "finished":
             self.progress = "playing"
+        self.session_history.append({
+            "started_at": started_at or ended,
+            "ended_at": ended,
+            "duration": dur,
+        })
+        if len(self.session_history) > 100:
+            self.session_history = self.session_history[-100:]
 
 
 @dataclass

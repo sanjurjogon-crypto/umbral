@@ -664,6 +664,7 @@ class ShelfCanvas(QWidget):
         self._right_last_pos: Optional[QPointF] = None
         self._right_dragging = False
         self._suppress_context_menu = False
+        self._stage_style = "default"
 
         import random as _rnd
 
@@ -1028,9 +1029,19 @@ class ShelfCanvas(QWidget):
             self.selection_changed.emit(game)
         self.update()
 
+    def set_stage_style(self, stage: str) -> None:
+        clean = (stage or "default").strip().lower()
+        if clean not in {"default", "wood", "dark_glass", "led_showcase", "minimal"}:
+            clean = "default"
+        if self._stage_style != clean:
+            self._stage_style = clean
+            self.update()
+
     def _trim_item_caches(self) -> None:
+        large_lib = len(self.items) > 24
         for idx, item in enumerate(self.items):
-            if abs(idx - self.index) > 4:
+            dist = abs(idx - self.index)
+            if dist > 4:
                 item.gl_cache = None
                 item.gl_cache_key = ()
                 item.back_cache = None
@@ -1039,6 +1050,8 @@ class ShelfCanvas(QWidget):
                 item.refl_cache_key = ()
                 item.front_cache = None
                 item.front_cache_key = ()
+            if large_lib and dist > 10:
+                item.pixmap = None
 
     def step(self, delta: int) -> None:
         if not self.items:
@@ -1616,6 +1629,56 @@ class ShelfCanvas(QWidget):
         dominant = self._blended_dominant(current_item) if self._halo_enabled else QColor(active_style().accent)
 
         floor_rect = QRectF(0, floor_y, rect.width(), max(0.0, rect.bottom() - floor_y))
+        stage = getattr(self, "_stage_style", "default")
+        if stage == "wood":
+            wood = QLinearGradient(0, floor_y, 0, rect.bottom())
+            wood.setColorAt(0.0, QColor(58, 36, 22, 215))
+            wood.setColorAt(0.35, QColor(42, 25, 15, 235))
+            wood.setColorAt(1.0, QColor(20, 12, 8, 250))
+            painter.fillRect(floor_rect, QBrush(wood))
+            painter.save()
+            painter.setPen(QPen(QColor(92, 58, 34, 42), 1.0))
+            step_y = max(6.0, floor_rect.height() / 10.0)
+            y = floor_y + 4.0
+            while y < rect.bottom():
+                painter.drawLine(QPointF(0, y), QPointF(rect.width(), y))
+                y += step_y
+            painter.restore()
+            painter.setPen(QPen(QColor(180, 130, 82, 110), 1.5))
+            painter.drawLine(QPointF(0, floor_y), QPointF(rect.width(), floor_y))
+            return
+        if stage == "dark_glass":
+            glass = QLinearGradient(0, floor_y, 0, rect.bottom())
+            glass.setColorAt(0.0, QColor(12, 16, 24, 215))
+            glass.setColorAt(0.25, QColor(7, 9, 14, 235))
+            glass.setColorAt(1.0, QColor(2, 3, 5, 252))
+            painter.fillRect(floor_rect, QBrush(glass))
+            painter.setPen(QPen(QColor(210, 225, 255, 95), 1.4))
+            painter.drawLine(QPointF(0, floor_y), QPointF(rect.width(), floor_y))
+            return
+        if stage == "led_showcase":
+            led_bg = QLinearGradient(0, floor_y, 0, rect.bottom())
+            led_bg.setColorAt(0.0, QColor(dominant.red(), dominant.green(), dominant.blue(), 48))
+            led_bg.setColorAt(0.22, QColor(12, 15, 24, 215))
+            led_bg.setColorAt(1.0, QColor(4, 5, 10, 248))
+            painter.fillRect(floor_rect, QBrush(led_bg))
+            glow_h = min(28.0, max(10.0, floor_rect.height() * 0.16))
+            led_glow = QLinearGradient(0, floor_y, 0, floor_y + glow_h)
+            led_glow.setColorAt(0.0, QColor(dominant.red(), dominant.green(), dominant.blue(), 130))
+            led_glow.setColorAt(1.0, QColor(dominant.red(), dominant.green(), dominant.blue(), 0))
+            painter.fillRect(QRectF(0, floor_y, rect.width(), glow_h), QBrush(led_glow))
+            painter.setPen(QPen(QColor(dominant.red(), dominant.green(), dominant.blue(), 220), 2.0))
+            painter.drawLine(QPointF(0, floor_y), QPointF(rect.width(), floor_y))
+            return
+        if stage == "minimal":
+            minimal = QLinearGradient(0, floor_y, 0, rect.bottom())
+            minimal.setColorAt(0.0, QColor(18, 20, 26, 175))
+            minimal.setColorAt(1.0, QColor(10, 11, 15, 230))
+            painter.fillRect(floor_rect, QBrush(minimal))
+            painter.setPen(QPen(QColor(255, 255, 255, 34), 1.0))
+            painter.drawLine(QPointF(0, floor_y), QPointF(rect.width(), floor_y))
+            return
+
         frost_glass = QLinearGradient(0, floor_y, 0, rect.bottom())
         tint_alpha = 12 if self._halo_enabled else 6
         frost_glass.setColorAt(0.0, QColor(dominant.red(), dominant.green(), dominant.blue(), tint_alpha))
@@ -1650,6 +1713,8 @@ class ShelfCanvas(QWidget):
         self, item: ShelfItem, base_w: int, base_h: int
     ) -> QPixmap:
         """Render and cache the complete 3D box front design (title, art, console band, badge, border)."""
+        if item.pixmap is None and item.cover_path:
+            item.pixmap = self._load(item.game)
         style = active_style()
         dpr = min(2.0, max(1.0, float(self.devicePixelRatioF())))
         key = (

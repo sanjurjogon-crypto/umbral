@@ -129,12 +129,18 @@ def test_store_statuses_reports_all_stores(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(stores, "epic_install_roots", lambda: [])
     monkeypatch.setattr(stores, "gog_roots", lambda: [])
     monkeypatch.setattr(stores, "_gog_registry_games", lambda: [])
+    monkeypatch.setattr(stores, "xbox_roots", lambda: [])
+    monkeypatch.setattr(stores, "battlenet_games", lambda: [])
+    monkeypatch.setenv("APPDATA", str(tmp_path))
 
     statuses = stores.store_statuses()
     assert statuses == [
         ("steam", "Steam", True),
         ("epic", "Epic Games", False),
         ("gog", "GOG", False),
+        ("xbox", "Xbox / Game Pass", False),
+        ("itch", "itch.io", False),
+        ("battlenet", "Battle.net", False),
     ]
 
 

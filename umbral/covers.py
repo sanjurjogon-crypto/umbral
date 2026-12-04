@@ -597,6 +597,67 @@ def _resolve_online(game: Game) -> dict | None:
     return None
 
 
+def search_cover_candidates(
+    query_title: str, system_key: str = "pc", limit: int = 8
+) -> list[dict[str, str]]:
+    """Return multiple online cover candidates (Steam, itch.io, GameDB) for visual picking."""
+    title = (query_title or "").strip()
+    if not title:
+        return []
+    results: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def _add(url: str, name: str, source: str) -> None:
+        clean = str(url or "").strip()
+        if not clean or clean in seen or len(results) >= limit:
+            return
+        seen.add(clean)
+        results.append({"url": clean, "title": name or title, "source": source})
+
+    try:
+        data = _request_json(
+            "https://store.steampowered.com/api/storesearch/"
+            f"?term={quote(title, safe='')}&cc=ES&l=spanish",
+            limit=400_000,
+        )
+        for item in (data.get("items") or [])[:5]:
+            if not isinstance(item, dict):
+                continue
+            app_id = item.get("id")
+            name = str(item.get("name", title))
+            if app_id:
+                for u in _steam_portrait_urls(str(app_id)):
+                    _add(u, name, "Steam")
+                hdr = _steam_header_cover(str(app_id))
+                if hdr:
+                    _add(hdr, name, "Steam Header")
+    except (URLError, TimeoutError, OSError, ValueError):
+        pass
+
+    if len(results) < limit:
+        found_db = _gamedb_search([title], system_key)
+        if found_db:
+            for u in (found_db.get("urls") or [found_db.get("url", "")]):
+                _add(str(u), str(found_db.get("title", title)), str(found_db.get("source", "GameDB")))
+
+    if len(results) < limit:
+        try:
+            data = _request_json(
+                "https://itch.io/api/1/search/games?query=" + quote(title, safe=""),
+                limit=400_000,
+            )
+            for item in (data.get("games") or [])[:4]:
+                if not isinstance(item, dict):
+                    continue
+                img = str(item.get("cover_url") or item.get("thumbnail_url") or "")
+                name = str(item.get("title") or item.get("name") or title)
+                _add(img, name, "itch.io")
+        except (URLError, TimeoutError, OSError, ValueError):
+            pass
+
+    return results[:limit]
+
+
 UPSCALE_MIN_WIDTH = 900
 UPSCALE_MIN_HEIGHT = 1200
 UPSCALE_MAX_EDGE = 1800

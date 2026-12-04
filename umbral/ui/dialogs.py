@@ -5,9 +5,8 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QDesktopServices, QFont
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import Qt, QThread, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QFont, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -30,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..covers import _request_bytes, cover_path as cover_file_path, search_cover_candidates, upscale_cover_bytes
 from ..detect import clean_title, profile_for_rom
 from ..downloads import Download, describe as describe_download, emulator_for
 from ..models import Emulator, Game, slugify
@@ -39,6 +39,7 @@ from ..consoles import CONSOLE_EXTENSIONS, CONSOLES
 from ..profiles import EmulatorProfile, all_profiles, profile_from_dict
 from ..standalone import StandaloneCandidate, open_url
 from ..store import Store
+from .cases import CASE_STYLE_CHOICES
 from .style import active as active_style
 from .theme import ACCENTS
 from .widgets import CoverArt
@@ -437,6 +438,9 @@ class AddGameDialog(QDialog):
         self.accent_combo = QComboBox()
         for name, color in ACCENTS:
             self.accent_combo.addItem(name, color)
+        self.case_style_combo = QComboBox()
+        for style_key, style_label in CASE_STYLE_CHOICES:
+            self.case_style_combo.addItem(style_label, style_key)
         self.cover_edit = QLineEdit()
         self.cover_edit.setPlaceholderText("Opcional · deja vacío para buscarla automáticamente")
         self.back_cover_edit = QLineEdit()
@@ -464,14 +468,24 @@ class AddGameDialog(QDialog):
         self._row(grid, 4, "Año", self.year_spin)
         self._row(grid, 5, "Descripción", self.description_edit)
         self._row(grid, 6, "Color", self.accent_combo)
-        self._row(grid, 7, "Carátula", self._file_row(self.cover_edit, "image"))
-        self._row(grid, 8, "Contracaratula", self._file_row(self.back_cover_edit, "image"))
-        self._row(grid, 9, "Manual (PDF)", self._file_row(self.manual_edit, "pdf"))
-        self._row(grid, 10, "Colecciones", self.collections_edit)
-        self._row(grid, 11, "Etiquetas", self.tags_edit)
-        self._row(grid, 12, "Estado", self.progress_combo)
-        self._row(grid, 13, "Tiempo jugado", self.playtime_spin)
-        self._row(grid, 14, "Notas", self.notes_edit)
+        cover_row = QWidget()
+        cover_row_lay = QHBoxLayout(cover_row)
+        cover_row_lay.setContentsMargins(0, 0, 0, 0)
+        cover_row_lay.setSpacing(6)
+        cover_row_lay.addWidget(self._file_row(self.cover_edit, "image"), 1)
+        pick_cover_btn = QPushButton("Elegir online…")
+        pick_cover_btn.setCursor(Qt.PointingHandCursor)
+        pick_cover_btn.clicked.connect(self._open_cover_picker)
+        cover_row_lay.addWidget(pick_cover_btn)
+        self._row(grid, 7, "Carátula", cover_row)
+        self._row(grid, 8, "Estilo de carcasa", self.case_style_combo)
+        self._row(grid, 9, "Contracaratula", self._file_row(self.back_cover_edit, "image"))
+        self._row(grid, 10, "Manual (PDF)", self._file_row(self.manual_edit, "pdf"))
+        self._row(grid, 11, "Colecciones", self.collections_edit)
+        self._row(grid, 12, "Etiquetas", self.tags_edit)
+        self._row(grid, 13, "Estado", self.progress_combo)
+        self._row(grid, 14, "Tiempo jugado", self.playtime_spin)
+        self._row(grid, 15, "Notas", self.notes_edit)
 
         self._adv_scroll = QScrollArea()
         self._adv_scroll.setWidgetResizable(True)
@@ -733,6 +747,8 @@ class AddGameDialog(QDialog):
         self.description_edit.setPlainText(game.description)
         accent_index = self.accent_combo.findData(game.accent)
         self.accent_combo.setCurrentIndex(accent_index if accent_index >= 0 else 0)
+        style_index = self.case_style_combo.findData(getattr(game, "case_style", ""))
+        self.case_style_combo.setCurrentIndex(style_index if style_index >= 0 else 0)
         self.cover_edit.setText(game.cover)
         self.back_cover_edit.setText(game.back_cover)
         self.manual_edit.setText(game.manual_path)
@@ -750,6 +766,7 @@ class AddGameDialog(QDialog):
             or game.description
             or game.cover
             or game.back_cover
+            or getattr(game, "case_style", "")
             or game.manual_path
             or game.collections
             or game.tags
@@ -866,6 +883,7 @@ class AddGameDialog(QDialog):
             game.accent = accent
             game.cover = cover
             game.back_cover = back_cover
+            game.case_style = str(self.case_style_combo.currentData() or "")
             game.manual_path = manual_path
             game.collections = list(dict.fromkeys(collections))
             game.tags = list(dict.fromkeys(tags))
@@ -890,6 +908,7 @@ class AddGameDialog(QDialog):
                 accent=accent,
                 cover=cover,
                 back_cover=back_cover,
+                case_style=str(self.case_style_combo.currentData() or ""),
                 manual_path=manual_path,
                 collections=list(dict.fromkeys(collections)),
                 tags=list(dict.fromkeys(tags)),
@@ -903,6 +922,22 @@ class AddGameDialog(QDialog):
 
     def game(self) -> Optional[Game]:
         return self._game
+
+    def _open_cover_picker(self) -> None:
+        title = self.title_edit.text().strip() or (self._editing.title if self._editing else "")
+        if not title:
+            QMessageBox.information(self, "Falta título", "Escribe primero el título del juego.")
+            return
+        sys_key = str(self.system_combo.currentData() or "pc")
+        temp_game = self._editing or Game(
+            id=slugify(f"{sys_key}-{title}"),
+            title=title,
+            system=self.system_combo.currentText(),
+            system_key=sys_key,
+        )
+        dlg = CoverPickerDialog(temp_game, query_override=title, parent=self)
+        if dlg.exec() == QDialog.Accepted and dlg.selected_path:
+            self.cover_edit.setText(dlg.selected_path)
 
 
 class CustomEmulatorDialog(QDialog):
@@ -1778,6 +1813,20 @@ class ManualBookletDialog(QDialog):
             line.addWidget(k)
             line.addWidget(v, 1)
             info.addLayout(line)
+
+        history = list(reversed(getattr(self.game, "session_history", []) or []))[:4]
+        if history:
+            hist_hdr = QLabel("Últimas sesiones:")
+            hist_hdr.setObjectName("muted")
+            hist_hdr.setFont(QFont("Segoe UI", 9, QFont.Bold))
+            info.addWidget(hist_hdr)
+            for entry in history:
+                dur = int(entry.get("duration", 0))
+                mins = max(1, dur // 60)
+                when = str(entry.get("ended_at", ""))[:16].replace("T", " ")
+                lbl = QLabel(f"• {when} — {mins} min")
+                lbl.setObjectName("tiny")
+                info.addWidget(lbl)
         info.addStretch(1)
         row.addLayout(info, 1)
         return page
@@ -1854,3 +1903,133 @@ class ManualBookletDialog(QDialog):
         self.page_lbl.setText(f"Página {idx + 1} de {self.stack.count()} · {titles[idx]}")
         self.prev_btn.setEnabled(idx > 0)
         self.next_btn.setEnabled(idx < self.stack.count() - 1)
+
+
+class _CoverSearchWorker(QThread):
+    ready = Signal(list)
+
+    def __init__(self, title: str, system_key: str) -> None:
+        super().__init__()
+        self.title = title
+        self.system_key = system_key
+
+    def run(self) -> None:
+        items = search_cover_candidates(self.title, self.system_key, limit=8)
+        loaded: list[tuple[dict[str, str], bytes]] = []
+        for entry in items:
+            try:
+                raw = _request_bytes(entry["url"])
+                if raw:
+                    loaded.append((entry, raw))
+            except Exception:
+                continue
+        self.ready.emit(loaded)
+
+
+class CoverPickerDialog(QDialog):
+    """Visual picker for choosing among multiple online cover candidates."""
+
+    def __init__(
+        self,
+        game: Game,
+        query_override: str = "",
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.game = game
+        self.selected_path: str = ""
+        self._worker: Optional[_CoverSearchWorker] = None
+        self.setWindowTitle(f"Elegir portada — {query_override or game.title}")
+        self.resize(740, 520)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 18)
+        root.setSpacing(12)
+
+        top = QHBoxLayout()
+        self.query_edit = QLineEdit(query_override or game.title)
+        self.query_edit.setPlaceholderText("Buscar carátula por título…")
+        self.query_edit.returnPressed.connect(self._search)
+        top.addWidget(self.query_edit, 1)
+        search_btn = QPushButton("Buscar")
+        search_btn.setObjectName("accentButton")
+        search_btn.clicked.connect(self._search)
+        top.addWidget(search_btn)
+        root.addLayout(top)
+
+        self.status_lbl = QLabel("Buscando portadas…")
+        self.status_lbl.setObjectName("muted")
+        root.addWidget(self.status_lbl)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        self._grid_host = QWidget()
+        self._grid = QGridLayout(self._grid_host)
+        self._grid.setSpacing(12)
+        scroll.setWidget(self._grid_host)
+        root.addWidget(scroll, 1)
+
+        close_row = QHBoxLayout()
+        close_row.addStretch(1)
+        cancel_btn = QPushButton("Cancelar")
+        cancel_btn.clicked.connect(self.reject)
+        close_row.addWidget(cancel_btn)
+        root.addLayout(close_row)
+
+        self._search()
+
+    def _search(self) -> None:
+        while self._grid.count():
+            item = self._grid.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+        query = self.query_edit.text().strip()
+        if not query:
+            self.status_lbl.setText("Escribe un título para buscar.")
+            return
+        self.status_lbl.setText(f"Buscando carátulas para «{query}»…")
+        self._worker = _CoverSearchWorker(query, self.game.system_key)
+        self._worker.ready.connect(self._populate)
+        self._worker.start()
+
+    def _populate(self, loaded: list) -> None:
+        if not loaded:
+            self.status_lbl.setText("No se encontraron portadas online para esa búsqueda.")
+            return
+        self.status_lbl.setText(f"{len(loaded)} opciones encontradas. Haz clic en una para aplicarla:")
+        for idx, (entry, raw) in enumerate(loaded):
+            pix = QPixmap()
+            if not pix.loadFromData(raw):
+                continue
+            card = QFrame()
+            card.setObjectName("panel")
+            lay = QVBoxLayout(card)
+            lay.setContentsMargins(8, 8, 8, 8)
+            lay.setSpacing(6)
+            thumb = QLabel()
+            thumb.setAlignment(Qt.AlignCenter)
+            thumb.setPixmap(pix.scaled(145, 200, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            lay.addWidget(thumb)
+            src = QLabel(f"{entry.get('source', '')}")
+            src.setObjectName("tiny")
+            src.setAlignment(Qt.AlignCenter)
+            lay.addWidget(src)
+            use_btn = QPushButton("Usar esta")
+            use_btn.setCursor(Qt.PointingHandCursor)
+            use_btn.clicked.connect(lambda _chk=False, data=raw: self._choose(data))
+            lay.addWidget(use_btn)
+            self._grid.addWidget(card, idx // 4, idx % 4)
+
+    def _choose(self, raw: bytes) -> None:
+        target = cover_file_path(self.game)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        upscaled = upscale_cover_bytes(raw)
+        target.write_bytes(upscaled if upscaled else raw)
+        self.selected_path = str(target)
+        self.accept()
+
+    def closeEvent(self, event) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.wait(500)
+        super().closeEvent(event)

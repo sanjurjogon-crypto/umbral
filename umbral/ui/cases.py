@@ -719,7 +719,92 @@ CASE_PROFILES: dict[str, CaseProfile] = {
         shell_alpha=255,
         bezel=(0.0, 0.0, 0.0, 0.0),
     ),
+    "steelbook": CaseProfile(
+        key="steelbook",
+        w_scale=1.0,
+        h_scale=1.0,
+        radius=5.0,
+        spine_color="#334155",
+        header_bg="#1e293b",
+        header_accent="#cbd5e1",
+        header_text="#f8fafc",
+        band_label="STEELBOOK",
+        depth_scale=0.98,
+        shell_kind="steelbook",
+        shell_color="#475569",
+        shell_alpha=255,
+        bezel=(0.014, 0.014, 0.014, 0.014),
+    ),
+    "collectors": CaseProfile(
+        key="collectors",
+        w_scale=1.04,
+        h_scale=1.02,
+        radius=4.5,
+        spine_color="#581c87",
+        header_bg="#3b0764",
+        header_accent="#f59e0b",
+        header_text="#fef3c7",
+        band_label="COLLECTOR'S EDITION",
+        depth_scale=1.22,
+        shell_kind="cardboard",
+        shell_color="#4c1d95",
+        shell_alpha=255,
+        bezel=(0.018, 0.018, 0.018, 0.018),
+    ),
+    "switch_red": CaseProfile(
+        key="switch_red",
+        w_scale=0.80,
+        h_scale=1.03,
+        radius=5.0,
+        spine_color="#b91c1c",
+        header_bg="#dc2626",
+        header_accent="#f87171",
+        header_text="#ffffff",
+        band_label="NINTENDO SWITCH",
+        depth_scale=0.72,
+        shell_kind="plastic_translucent",
+        shell_color="#dc2626",
+        shell_alpha=215,
+        bezel=(0.022, 0.020, 0.022, 0.020),
+    ),
+    "ps5_white": CaseProfile(
+        key="ps5_white",
+        w_scale=0.96,
+        h_scale=1.0,
+        radius=5.5,
+        spine_color="#e2e8f0",
+        header_bg="#f8fafc",
+        header_accent="#3b82f6",
+        header_text="#0f172a",
+        band_label="PS5",
+        depth_scale=0.92,
+        shell_kind="plastic_opaque",
+        shell_color="#1e40af",
+        shell_alpha=255,
+        bezel=(0.016, 0.072, 0.016, 0.016),
+    ),
 }
+
+CASE_STYLE_CHOICES: list[tuple[str, str]] = [
+    ("", "Automático (según plataforma)"),
+    ("steelbook", "Steelbook (metálica)"),
+    ("collectors", "Edición Coleccionista (caja gruesa)"),
+    ("switch_red", "Switch Roja"),
+    ("ps5_white", "PS5 Blanca"),
+    ("switch", "Nintendo Switch"),
+    ("switch2", "Nintendo Switch 2"),
+    ("ps3", "PlayStation 3"),
+    ("ps2", "PlayStation 2"),
+    ("ps1", "PlayStation 1 (Jewel)"),
+    ("psp", "PSP"),
+    ("psvita", "PS Vita"),
+    ("xbox360", "Xbox 360"),
+    ("dreamcast", "Dreamcast"),
+    ("n64", "Nintendo 64"),
+    ("snes", "Super Nintendo"),
+    ("gba", "Game Boy Advance"),
+    ("pc", "PC Estándar"),
+]
 
 
 def _mix(a: QColor, b: QColor, t: float) -> QColor:
@@ -783,6 +868,9 @@ def _effective_system_key(game: Game) -> str:
 
 def case_profile(game: Game) -> CaseProfile:
     """Return physical box dimensions and European PAL styling for a game."""
+    custom_style = (getattr(game, "case_style", "") or "").strip().lower()
+    if custom_style and custom_style in CASE_PROFILES:
+        return CASE_PROFILES[custom_style]
     port_hint = f"{game.title} {game.emulator} {game.executable}".lower()
     for port_key in ("dusklight", "hookshot", "longshot"):
         if port_key in port_hint:
