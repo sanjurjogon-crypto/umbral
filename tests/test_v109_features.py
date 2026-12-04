@@ -159,9 +159,27 @@ def test_mainwindow_play_launches_from_shelf_and_startup_overlay(tmp_path: Path,
     launched.clear()
     win.watchers.clear()
     win.store.settings["launch_animation"] = True
-    monkeypatch.setattr(win.library.canvas, "play_launch_animation", lambda cb, enabled=True: cb())
+    monkeypatch.setattr(
+        win.library.canvas,
+        "play_launch_animation",
+        lambda cb, enabled=True, on_expand=None: cb(),
+    )
     win._play(game)
     assert launched == ["demo-pc"]
+
+    # LaunchTransitionOverlay covers the full window and skips cleanly
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QPixmap
+
+    pix = QPixmap(64, 64)
+    pix.fill(QColor("#38bdf8"))
+    fired: list[bool] = []
+    win._launch_overlay.start(pix, True, QRectF(10, 10, 64, 64), lambda: fired.append(True))
+    assert win._launch_overlay.isHidden() is False
+    assert win._launch_overlay._timer.isActive() is True
+    win._launch_overlay.skip()
+    assert fired == [True]
+    assert win._launch_overlay.isHidden() is True
 
     overlay = StartupOverlay(win)
     overlay.show_loading()

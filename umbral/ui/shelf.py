@@ -1074,6 +1074,16 @@ class ShelfCanvas(QWidget):
         self._sync()
         self._emit_selection()
 
+    def showEvent(self, event) -> None:  # noqa: N802 - API de Qt
+        super().showEvent(event)
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+            if not self._particle_timer.isActive():
+                self._particle_timer.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802 - API de Qt
+        self._particle_timer.stop()
+        super().hideEvent(event)
+
     def moveEvent(self, event) -> None:  # noqa: N802 - API de Qt
         super().moveEvent(event)
         self.update()
@@ -1992,7 +2002,7 @@ class ShelfCanvas(QWidget):
         if self.is_back_zoomed():
             self.set_back_zoom(False)
 
-    def play_launch_animation(self, on_ready, enabled: bool = True) -> None:
+    def play_launch_animation(self, on_ready, enabled: bool = True, on_expand=None) -> None:
         self._cancel_launch_animation()
         if not enabled or is_reduced_motion() or not self.items:
             on_ready()
@@ -2009,7 +2019,7 @@ class ShelfCanvas(QWidget):
         self._launch_open_deg = 115.0
         self._launch_on_ready = on_ready
 
-        # Step 1 (0ms): Bring case closer (zoom)
+        # Step 1 (0ms): Bring case closer, Step 2 (150ms): Open case almost simultaneously
         if not self.is_back_zoomed():
             self.set_back_zoom(True)
 
@@ -2020,35 +2030,35 @@ class ShelfCanvas(QWidget):
             self._launch_timers.append(timer)
             timer.start(delay_ms)
 
-        # Step 2 (~180ms): Open the case almost simultaneously while zooming in
-        _schedule(180, lambda: self.set_case_open(True))
-
-        # Step 3 (~850ms): Extract disc or cartridge dynamically
-        _schedule(850, lambda: self.set_media_pulled(True))
+        _schedule(150, lambda: self.set_case_open(True))
+        # Step 3 (~700ms): Extract disc or cartridge
+        _schedule(700, lambda: self.set_media_pulled(True))
 
         if is_disc:
-            # Step 4 (~1450ms): Spin disc slowly at first then rev up, launch at ~2350ms
+            # Step 4 (~1150ms): Spin disc briefly (<2s), then expand fullscreen at ~1950ms
             def _start_spin() -> None:
                 self._media_spin_anim.stop()
                 self._media_spin_anim.setLoopCount(-1)
                 self._media_spin_anim.setStartValue(0.0)
                 self._media_spin_anim.setEndValue(1080.0)
                 self._media_spin_anim.start()
-            _schedule(1450, _start_spin)
-            launch_delay = 2350
+            _schedule(1150, _start_spin)
+            expand_delay = 1950
         else:
-            # Cartridges do not spin; launch ~0.95s after cartridge emerges
-            launch_delay = 1800
+            # Cartridges do not spin; show briefly then expand at ~1650ms
+            expand_delay = 1650
 
-        def _finish_launch() -> None:
+        def _trigger_expand() -> None:
             cb = self._launch_on_ready
             self._launch_on_ready = None
             self._launching_anim = False
-            if cb is not None:
+            if on_expand is not None and cb is not None:
+                on_expand(is_disc, cb)
+            elif cb is not None:
                 cb()
 
-        _schedule(launch_delay, _finish_launch)
-        _schedule(launch_delay + 1400, self._reset_after_launch)
+        _schedule(expand_delay, _trigger_expand)
+        _schedule(expand_delay + 1600, self._reset_after_launch)
 
     def inspect_by(self, dx_deg: float, dy_deg: float) -> None:
         if not self.is_back_zoomed():

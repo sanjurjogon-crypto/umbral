@@ -61,7 +61,7 @@ from .style import active, is_dark, is_reduced_motion, set_active, set_reduced_m
 from .sfx import set_sounds_enabled
 from .theme import qss
 from .update_dialog import CheckWorker, DownloadWorker
-from .widgets import Backdrop, StartupOverlay, Toast, UmbralButton, UpdateBanner
+from .widgets import Backdrop, LaunchTransitionOverlay, StartupOverlay, Toast, UmbralButton, UpdateBanner
 
 
 def _now_iso() -> str:
@@ -415,6 +415,8 @@ class MainWindow(QMainWindow):
         self.update_banner.install_clicked.connect(self._install_update)
         self.update_banner.postpone_clicked.connect(self._postpone_update)
         self._startup_overlay: Optional[StartupOverlay] = None
+        self._waiting_startup_reveal = False
+        self._launch_overlay = LaunchTransitionOverlay(self)
         self._manual_covers_scan = False
         if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
             self._startup_overlay = StartupOverlay(self)
@@ -512,6 +514,9 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_startup_overlay") and self._startup_overlay is not None and self._startup_overlay.isVisible():
             self._startup_overlay.setGeometry(0, 0, width, height)
             self._startup_overlay.raise_()
+        if hasattr(self, "_launch_overlay") and self._launch_overlay.isVisible():
+            self._launch_overlay.setGeometry(0, 0, width, height)
+            self._launch_overlay.raise_()
 
     def _apply_sidebar_width(self, value) -> None:
         self._sidebar_width = max(0, int(value))
@@ -595,6 +600,17 @@ class MainWindow(QMainWindow):
         if self._closing:
             return
         self._bootstrap(defer_background=True)
+        if self._startup_overlay is not None and not self._closing:
+            self._waiting_startup_reveal = True
+            self._detect_and_merge()
+            QTimer.singleShot(6000, self._reveal_startup_overlay)
+        else:
+            self._start_background_tasks()
+
+    def _reveal_startup_overlay(self) -> None:
+        if self._closing or not self._waiting_startup_reveal:
+            return
+        self._waiting_startup_reveal = False
         try:
             self.library.canvas.repaint()
             QApplication.processEvents()
@@ -610,10 +626,11 @@ class MainWindow(QMainWindow):
     def _start_background_tasks(self) -> None:
         if self._closing:
             return
-        self._detect_and_merge()
-        QTimer.singleShot(1200, self._fetch_missing_covers)
-        QTimer.singleShot(1200, self._auto_check_updates)
-        QTimer.singleShot(1200, self._restore_known_update)
+        if self.detect_worker is None and not self._bootstrapped:
+            self._detect_and_merge()
+        QTimer.singleShot(900, self._fetch_missing_covers)
+        QTimer.singleShot(900, self._auto_check_updates)
+        QTimer.singleShot(900, self._restore_known_update)
 
     def _bootstrap(self, defer_background: bool = False) -> None:
         if self._closing or self._bootstrapped:
@@ -867,13 +884,18 @@ class MainWindow(QMainWindow):
                 f"Detección terminada: {len(result.games)} juegos y {len(result.emulators)} perfiles."
             )
         self._notice_downloads()
-        QTimer.singleShot(800, self._fetch_missing_covers)
+        if self._waiting_startup_reveal:
+            self._reveal_startup_overlay()
+        else:
+            QTimer.singleShot(800, self._fetch_missing_covers)
 
     def _on_detect_failed(self, message: str) -> None:
         self._prune_after_detect = False
         self._detect_announce = False
         if hasattr(self, "refresh_button"):
             self.refresh_button.set_loading(False)
+        if self._waiting_startup_reveal:
+            self._reveal_startup_overlay()
         self._show_error("No se pudo completar la detección", message)
 
     def _clear_detect_worker(self) -> None:
@@ -1265,6 +1287,9 @@ class MainWindow(QMainWindow):
         return result
 
     def _play(self, game: Game) -> None:
+        if self._launch_overlay.isVisible():
+            self._launch_overlay.skip()
+            return
         if getattr(self.library.canvas, "_launching_anim", False):
             self.library.canvas.skip_launch_animation()
             return
@@ -1305,9 +1330,37 @@ class MainWindow(QMainWindow):
             self.library.canvas.play_launch_animation(
                 lambda g=game: self._execute_launch(g),
                 enabled=True,
+                on_expand=lambda is_disc, cb, g=game: self._start_launch_expand(g, is_disc, cb),
             )
             return
         self._execute_launch(game)
+
+    def _start_launch_expand(self, game: Game, is_disc: bool, on_black) -> None:
+        from PySide6.QtCore import QPoint, QRectF
+        from PySide6.QtGui import QImage, QPixmap
+        from .cases import case_profile
+        from .media_templates import build_cartridge_image, build_disc_image
+
+        profile = case_profile(game)
+        item = self.library.canvas._current_item()
+        cover_img = (
+            item.pixmap.toImage().convertToFormat(QImage.Format_RGBA8888)
+            if item is not None and item.pixmap is not None and not item.pixmap.isNull()
+            else QImage()
+        )
+        media_img = (
+            build_disc_image(cover_img, profile, game.title)
+            if is_disc
+            else build_cartridge_image(cover_img, profile, game.title)
+        )
+        media_pix = QPixmap.fromImage(media_img)
+        canvas = self.library.canvas
+        top_left = canvas.mapTo(self, QPoint(0, 0))
+        cx = float(top_left.x()) + float(canvas.width()) * 0.5
+        cy = float(top_left.y()) + float(canvas.height()) * 0.48
+        size = min(float(canvas.width()), float(canvas.height())) * 0.34
+        start_rect = QRectF(cx - size * 0.5, cy - size * 0.5, size, size)
+        self._launch_overlay.start(media_pix, is_disc, start_rect, on_black)
 
     def _open_manual_booklet(self, game: Game) -> None:
         dialog = ManualBookletDialog(game, self.store, self)

@@ -1637,7 +1637,7 @@ class StartupOverlay(QWidget):
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WA_OpaquePaintEvent, True)
         self._elapsed_ms = 0
-        self._total_ms = 3050
+        self._total_ms = 1750
         self._start_ts = 0.0
         self._bg_cache: Optional[QPixmap] = None
         self._bg_cache_key: tuple = ()
@@ -1716,8 +1716,8 @@ class StartupOverlay(QWidget):
     def paintEvent(self, event) -> None:
         t = float(self._elapsed_ms)
         fade_out = 1.0
-        if t > 2650.0:
-            fade_out = max(0.0, 1.0 - self._ease_in_out_cubic((t - 2650.0) / 400.0))
+        if t > 1350.0:
+            fade_out = max(0.0, 1.0 - self._ease_in_out_cubic((t - 1350.0) / 400.0))
 
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
@@ -1757,8 +1757,8 @@ class StartupOverlay(QWidget):
         half_h = 84.0
         spread = text_w * 0.5 + 48.0
 
-        # Phase 1: 0..1500ms hold; Phase 2: 1500..2150ms close brackets
-        close_p = 0.0 if t <= 1500.0 else self._ease_in_out_cubic((t - 1500.0) / 650.0)
+        # Phase 1: 0..250ms brief hold; Phase 2: 250..900ms close brackets
+        close_p = 0.0 if t <= 250.0 else self._ease_in_out_cubic((t - 250.0) / 650.0)
         offset = spread * (1.0 - close_p)
 
         # Draw "UMBRAL" clipped strictly between the two closing half-diamond inner edges
@@ -1812,9 +1812,9 @@ class StartupOverlay(QWidget):
             "Gonzalo Sanjurjo",
         )
 
-        # Phase 3: 2100..2650ms inner golden diamond appears & glows
-        if t > 2100.0:
-            glow_p = self._ease_in_out_cubic((t - 2100.0) / 480.0)
+        # Phase 3: 850..1350ms inner golden diamond appears & glows
+        if t > 850.0:
+            glow_p = self._ease_in_out_cubic((t - 850.0) / 480.0)
             bloom_r = 34.0 + 68.0 * glow_p
             bloom = QRadialGradient(cx, cy, bloom_r)
             bloom_alpha = int(175 * glow_p * (1.15 - 0.35 * glow_p))
@@ -1837,4 +1837,124 @@ class StartupOverlay(QWidget):
             fill.setAlpha(int(255 * glow_p))
             painter.setBrush(fill)
             painter.drawPath(inner_diamond)
+
+
+class LaunchTransitionOverlay(QWidget):
+    """Fullscreen overlay: expands disc/cartridge over the entire window (including sidebar) and fades to black."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, False)
+        self._media_pix: Optional[QPixmap] = None
+        self._is_disc = True
+        self._start_rect = QRectF()
+        self._on_black = None
+        self._start_ts = 0.0
+        self._duration_ms = 900.0
+        self._fade_out_ts = 0.0
+        self._fading_out = False
+        self._black_alpha = 0.0
+        self._angle = 0.0
+        self._last_ts = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)
+        self._timer.timeout.connect(self._tick)
+        self.hide()
+
+    def start(self, media_pix: QPixmap, is_disc: bool, start_rect: QRectF, on_black) -> None:
+        import time
+
+        self._media_pix = media_pix
+        self._is_disc = bool(is_disc)
+        self._start_rect = QRectF(start_rect)
+        self._on_black = on_black
+        self._fading_out = False
+        self._black_alpha = 0.0
+        self._angle = 0.0
+        now = time.monotonic()
+        self._start_ts = now
+        self._last_ts = now
+        if self.parentWidget() is not None:
+            self.setGeometry(self.parentWidget().rect())
+        self.show()
+        self.raise_()
+        self._timer.start()
+        self.update()
+
+    def skip(self) -> None:
+        cb = self._on_black
+        self._on_black = None
+        self._timer.stop()
+        self.hide()
+        if cb is not None:
+            cb()
+
+    def fade_out_and_hide(self) -> None:
+        import time
+
+        self._fading_out = True
+        self._fade_out_ts = time.monotonic()
+        self._timer.start()
+
+    def _tick(self) -> None:
+        import time
+
+        now = time.monotonic()
+        dt = max(0.0, now - self._last_ts)
+        self._last_ts = now
+        if self._fading_out:
+            p = min(1.0, (now - self._fade_out_ts) / 0.30)
+            self._black_alpha = max(0.0, 1.0 - p)
+            if p >= 1.0:
+                self._timer.stop()
+                self.hide()
+                return
+            self.update()
+            return
+
+        if self._is_disc:
+            self._angle = (self._angle + dt * 420.0) % 360.0
+        elapsed_ms = (now - self._start_ts) * 1000.0
+        t = min(1.0, elapsed_ms / self._duration_ms)
+        if t >= 0.56:
+            fade_p = min(1.0, (t - 0.56) / 0.44)
+            self._black_alpha = fade_p * fade_p * (3.0 - 2.0 * fade_p)
+        else:
+            self._black_alpha = 0.0
+        self.update()
+        if t >= 1.0:
+            self._timer.stop()
+            cb = self._on_black
+            self._on_black = None
+            if cb is not None:
+                cb()
+            QTimer.singleShot(1500, self.fade_out_and_hide)
+
+    def paintEvent(self, event) -> None:
+        import time
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        w, h = float(self.width()), float(self.height())
+        if not self._fading_out and self._media_pix is not None and not self._media_pix.isNull():
+            elapsed_ms = (time.monotonic() - self._start_ts) * 1000.0
+            t = max(0.0, min(1.0, elapsed_ms / self._duration_ms))
+            expand_p = min(1.0, t / 0.78)
+            ease = expand_p * expand_p * expand_p
+            sr = self._start_rect if not self._start_rect.isEmpty() else QRectF(w * 0.5 - 90, h * 0.5 - 90, 180, 180)
+            target_size = max(w, h) * 1.45
+            cur_w = sr.width() + (target_size - sr.width()) * ease
+            cur_h = sr.height() + (target_size - sr.height()) * ease
+            cx = sr.center().x() + (w * 0.5 - sr.center().x()) * ease
+            cy = sr.center().y() + (h * 0.5 - sr.center().y()) * ease
+            p.save()
+            p.translate(cx, cy)
+            if self._is_disc and abs(self._angle) > 0.1:
+                p.rotate(self._angle)
+            p.drawPixmap(QRectF(-cur_w * 0.5, -cur_h * 0.5, cur_w, cur_h), self._media_pix, QRectF(self._media_pix.rect()))
+            p.restore()
+        if self._black_alpha > 0.005:
+            p.fillRect(self.rect(), QColor(0, 0, 0, int(round(255.0 * self._black_alpha))))
+        p.end()
 
