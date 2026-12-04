@@ -1800,14 +1800,14 @@ class StartupOverlay(QWidget):
             right_path.lineTo(cx + offset, cy + half_h)
             painter.drawPath(right_path)
 
-        # Subtitle "Gonzalo Sanjurjo" below
+        # Signature "Gonzalo Sanjurjo" in the bottom-right corner
         painter.setFont(sub_font)
         sub_color = QColor(accent_2)
         sub_color.setAlpha(205)
         painter.setPen(sub_color)
         painter.drawText(
-            QRectF(0.0, cy + half_h + 26.0, w, 34.0),
-            Qt.AlignHCenter | Qt.AlignTop,
+            QRectF(0.0, 0.0, max(1.0, w - 36.0), max(1.0, h - 28.0)),
+            Qt.AlignRight | Qt.AlignBottom,
             "Gonzalo Sanjurjo",
         )
 

@@ -728,8 +728,8 @@ class ShelfCanvas(QWidget):
 
         self._media_spin = 0.0
         self._media_spin_anim = QPropertyAnimation(self, b"media_spin", self)
-        self._media_spin_anim.setDuration(620)
-        self._media_spin_anim.setEasingCurve(QEasingCurve.InQuad)
+        self._media_spin_anim.setDuration(1800)
+        self._media_spin_anim.setEasingCurve(QEasingCurve.Linear)
         self._launch_timers: list[QTimer] = []
         self._launching_anim = False
 
@@ -1056,6 +1056,8 @@ class ShelfCanvas(QWidget):
     def step(self, delta: int) -> None:
         if not self.items:
             return
+        if self._launching_anim:
+            self._cancel_launch_animation()
         previous_item = self._current_item()
         old_index = self.index
         new_index = max(0, min(self.index + delta, len(self.items) - 1))
@@ -1982,7 +1984,10 @@ class ShelfCanvas(QWidget):
             and media_kind_for_profile(item.profile.key) != "cartridge"
         )
         self._launching_anim = True
-        self.set_case_open(True)
+
+        # Step 1 (0ms): Bring case closer (zoom)
+        if not self.is_back_zoomed():
+            self.set_back_zoom(True)
 
         def _schedule(delay_ms: int, fn) -> None:
             timer = QTimer(self)
@@ -1991,14 +1996,25 @@ class ShelfCanvas(QWidget):
             self._launch_timers.append(timer)
             timer.start(delay_ms)
 
-        _schedule(260, lambda: self.set_media_pulled(True))
+        # Step 2 (~1000ms): Open the case
+        _schedule(1000, lambda: self.set_case_open(True))
+
+        # Step 3 (~2000ms): Extract disc or cartridge
+        _schedule(2000, lambda: self.set_media_pulled(True))
+
         if is_disc:
+            # Step 4 (~3000ms): Spin disc slowly, then launch at ~4000ms
             def _start_spin() -> None:
                 self._media_spin_anim.stop()
+                self._media_spin_anim.setLoopCount(-1)
                 self._media_spin_anim.setStartValue(0.0)
-                self._media_spin_anim.setEndValue(720.0)
+                self._media_spin_anim.setEndValue(360.0)
                 self._media_spin_anim.start()
-            _schedule(440, _start_spin)
+            _schedule(3000, _start_spin)
+            launch_delay = 4000
+        else:
+            # Cartridges do not spin; launch ~1s after cartridge emerges
+            launch_delay = 3000
 
         def _finish_launch() -> None:
             self._launching_anim = False
@@ -2011,9 +2027,11 @@ class ShelfCanvas(QWidget):
                 self.set_media_pulled(False)
             if self.is_case_open():
                 self.set_case_open(False)
+            if self.is_back_zoomed():
+                self.set_back_zoom(False)
 
-        _schedule(920, _finish_launch)
-        _schedule(2200, _reset_after)
+        _schedule(launch_delay, _finish_launch)
+        _schedule(launch_delay + 1400, _reset_after)
 
     def inspect_by(self, dx_deg: float, dy_deg: float) -> None:
         if not self.is_back_zoomed():
