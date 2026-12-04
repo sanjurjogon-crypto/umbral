@@ -728,7 +728,7 @@ class ShelfCanvas(QWidget):
 
         self._media_spin = 0.0
         self._media_spin_anim = QPropertyAnimation(self, b"media_spin", self)
-        self._media_spin_anim.setDuration(1400)
+        self._media_spin_anim.setDuration(1100)
         self._media_spin_anim.setEasingCurve(QEasingCurve.InCubic)
         self._launch_timers: list[QTimer] = []
         self._launching_anim = False
@@ -2020,25 +2020,25 @@ class ShelfCanvas(QWidget):
             self._launch_timers.append(timer)
             timer.start(delay_ms)
 
-        # Step 2 (~1000ms): Open the case (~115 deg book / ~110 deg cardboard)
-        _schedule(1000, lambda: self.set_case_open(True))
+        # Step 2 (~180ms): Open the case almost simultaneously while zooming in
+        _schedule(180, lambda: self.set_case_open(True))
 
-        # Step 3 (~2000ms): Extract disc or cartridge
-        _schedule(2000, lambda: self.set_media_pulled(True))
+        # Step 3 (~850ms): Extract disc or cartridge dynamically
+        _schedule(850, lambda: self.set_media_pulled(True))
 
         if is_disc:
-            # Step 4 (~3000ms): Spin disc slowly at first then rev up, launch at ~4000ms
+            # Step 4 (~1450ms): Spin disc slowly at first then rev up, launch at ~2350ms
             def _start_spin() -> None:
                 self._media_spin_anim.stop()
                 self._media_spin_anim.setLoopCount(-1)
                 self._media_spin_anim.setStartValue(0.0)
                 self._media_spin_anim.setEndValue(1080.0)
                 self._media_spin_anim.start()
-            _schedule(3000, _start_spin)
-            launch_delay = 4000
+            _schedule(1450, _start_spin)
+            launch_delay = 2350
         else:
-            # Cartridges do not spin; launch ~1s after cartridge emerges
-            launch_delay = 3000
+            # Cartridges do not spin; launch ~0.95s after cartridge emerges
+            launch_delay = 1800
 
         def _finish_launch() -> None:
             cb = self._launch_on_ready
