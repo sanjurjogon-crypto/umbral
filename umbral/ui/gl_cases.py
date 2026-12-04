@@ -776,6 +776,7 @@ class Case3DRenderer:
         media_rx: float = 0.0,
         media_ry: float = 0.0,
         media_spin: float = 0.0,
+        open_max_deg: float = 174.0,
     ) -> Optional[QPixmap]:
         if not self._ensure_gl() or self._ctx is None or self._surf is None or self._prog is None:
             return None
@@ -844,16 +845,17 @@ class Case3DRenderer:
             cam_z = (view_h * 0.5) / math.tan(math.radians(fov_deg * 0.5)) + box_d * 0.5
 
             spine_shift_x = (
-                box_w * 0.50 * open_t
+                box_w * (0.34 if open_max_deg < 140.0 else 0.50) * open_t
                 if (open_t > 0.005 and profile.shell_kind != "cardboard")
                 else 0.0
             )
             if open_t > 0.005:
                 cam_z *= 1.0 + 0.14 * pull_t
 
+            box_tilt_x = rx + (14.0 * open_t if profile.shell_kind == "cardboard" else 0.0)
             model = (
-                _mat4_translate(0.0, 0.0, -cam_z)
-                @ _mat4_rotate_x(rx)
+                _mat4_translate(-0.14 * pull_t, 0.0, -cam_z - 0.18 * pull_t)
+                @ _mat4_rotate_x(box_tilt_x)
                 @ _mat4_rotate_y(ry)
                 @ _mat4_translate(spine_shift_x, 0.0, 0.0)
             )
@@ -912,22 +914,24 @@ class Case3DRenderer:
                     cavity_m[:3, :3],
                 )
 
-                # Cartridge stays seated inside top opening until user clicks to pull it out
+                # Cartridge rises UP out of the top opening first, then moves forward to the camera
                 cart_img = build_cartridge_image(raw_cover_img, profile, game_title)
-                rest_y = box_h * 0.14 + 0.10 * open_t
+                rest_y = box_h * 0.16 + 0.12 * open_t
                 cw_layout, ch_layout, _ = cartridge_box_layout(profile.key, box_w, box_h)
                 target_cb_scale = max(1.35, min(1.05 / max(0.05, cw_layout), 0.78 / max(0.05, ch_layout)))
                 c_scale = 1.0 + (target_cb_scale - 1.0) * pull_t
                 c_depth = media_depth_for_profile(profile.key) * (1.0 + 0.35 * pull_t)
                 c_zf, c_zb = c_depth * 0.5, -c_depth * 0.5
                 c_shape, c_hex = cartridge_shape_info(profile.key)
+                rise_arc = math.sin(min(1.0, pull_t) * math.pi * 0.72) * (box_h * 0.58)
+                fwd_t = max(0.0, (pull_t - 0.30) / 0.70)
                 cart_m = (
                     _mat4_translate(
                         0.0,
-                        0.06 * pull_t,
-                        -cam_z + 0.42 * pull_t,
+                        0.04 * pull_t + rise_arc * (1.0 - fwd_t * 0.85),
+                        -cam_z + 0.44 * fwd_t,
                     )
-                    @ _mat4_rotate_x((rx - 8.0 * open_t) * (1.0 - pull_t) + media_rx * pull_t)
+                    @ _mat4_rotate_x((box_tilt_x - 8.0 * open_t) * (1.0 - pull_t) + media_rx * pull_t)
                     @ _mat4_rotate_y(ry * (1.0 - pull_t) + media_ry * pull_t)
                     @ _mat4_translate(0.0, rest_y * (1.0 - pull_t), 0.01 * (1.0 - pull_t))
                 )
@@ -941,7 +945,7 @@ class Case3DRenderer:
                     self._draw_part(gl, _build_cartridge_cap_mesh(cw_cb, ch_cb, c_zb, c_shape, facing=-1.0), cart_back_img, cart_mvp, cart_nmat)
 
                 # Hinged top flap rotating around (0, +hh, -hd)
-                flap_deg = -105.0 * open_t
+                flap_deg = -110.0 * open_t
                 flap_m = (
                     model
                     @ _mat4_translate(0.0, box_h * 0.5, -box_d * 0.5)
@@ -1113,8 +1117,8 @@ class Case3DRenderer:
                     hinge_m[:3, :3],
                 )
 
-                # Hinged front lid (half-thickness) opening flat around spine (-box_w * 0.5, 0, 0)
-                lid_deg = -174.0 * open_t
+                # Hinged front lid (half-thickness) opening around spine (-box_w * 0.5, 0, 0)
+                lid_deg = -float(open_max_deg) * open_t
                 lid_z = half_d * 0.5
                 lid_mesh = _build_rounded_case_mesh(
                     box_w, box_h, lid_d, corner_radius=corner_r, bevel=0.004,

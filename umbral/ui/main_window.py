@@ -1266,6 +1266,7 @@ class MainWindow(QMainWindow):
 
     def _play(self, game: Game) -> None:
         if getattr(self.library.canvas, "_launching_anim", False):
+            self.library.canvas.skip_launch_animation()
             return
         if any(watcher.game_id == game.id and watcher.isRunning() for watcher in self.watchers):
             self.toast.show_message(f"{game.title} ya está en ejecución.")

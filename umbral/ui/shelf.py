@@ -728,10 +728,12 @@ class ShelfCanvas(QWidget):
 
         self._media_spin = 0.0
         self._media_spin_anim = QPropertyAnimation(self, b"media_spin", self)
-        self._media_spin_anim.setDuration(1800)
-        self._media_spin_anim.setEasingCurve(QEasingCurve.Linear)
+        self._media_spin_anim.setDuration(1400)
+        self._media_spin_anim.setEasingCurve(QEasingCurve.InCubic)
         self._launch_timers: list[QTimer] = []
         self._launching_anim = False
+        self._launch_open_deg = 174.0
+        self._launch_on_ready = None
 
         self._tilt_timer = QTimer(self)
         self._tilt_timer.setInterval(16)
@@ -1969,6 +1971,26 @@ class ShelfCanvas(QWidget):
         self._media_spin_anim.stop()
         self._media_spin = 0.0
         self._launching_anim = False
+        self._launch_open_deg = 174.0
+        self._launch_on_ready = None
+
+    def skip_launch_animation(self) -> None:
+        cb = self._launch_on_ready
+        self._cancel_launch_animation()
+        if cb is not None:
+            cb()
+        QTimer.singleShot(1400, self._reset_after_launch)
+
+    def _reset_after_launch(self) -> None:
+        self._media_spin_anim.stop()
+        self._media_spin = 0.0
+        self._launch_open_deg = 174.0
+        if self.is_media_pulled():
+            self.set_media_pulled(False)
+        if self.is_case_open():
+            self.set_case_open(False)
+        if self.is_back_zoomed():
+            self.set_back_zoom(False)
 
     def play_launch_animation(self, on_ready, enabled: bool = True) -> None:
         self._cancel_launch_animation()
@@ -1984,6 +2006,8 @@ class ShelfCanvas(QWidget):
             and media_kind_for_profile(item.profile.key) != "cartridge"
         )
         self._launching_anim = True
+        self._launch_open_deg = 115.0
+        self._launch_on_ready = on_ready
 
         # Step 1 (0ms): Bring case closer (zoom)
         if not self.is_back_zoomed():
@@ -1996,19 +2020,19 @@ class ShelfCanvas(QWidget):
             self._launch_timers.append(timer)
             timer.start(delay_ms)
 
-        # Step 2 (~1000ms): Open the case
+        # Step 2 (~1000ms): Open the case (~115 deg book / ~110 deg cardboard)
         _schedule(1000, lambda: self.set_case_open(True))
 
         # Step 3 (~2000ms): Extract disc or cartridge
         _schedule(2000, lambda: self.set_media_pulled(True))
 
         if is_disc:
-            # Step 4 (~3000ms): Spin disc slowly, then launch at ~4000ms
+            # Step 4 (~3000ms): Spin disc slowly at first then rev up, launch at ~4000ms
             def _start_spin() -> None:
                 self._media_spin_anim.stop()
                 self._media_spin_anim.setLoopCount(-1)
                 self._media_spin_anim.setStartValue(0.0)
-                self._media_spin_anim.setEndValue(360.0)
+                self._media_spin_anim.setEndValue(1080.0)
                 self._media_spin_anim.start()
             _schedule(3000, _start_spin)
             launch_delay = 4000
@@ -2017,21 +2041,14 @@ class ShelfCanvas(QWidget):
             launch_delay = 3000
 
         def _finish_launch() -> None:
+            cb = self._launch_on_ready
+            self._launch_on_ready = None
             self._launching_anim = False
-            on_ready()
-
-        def _reset_after() -> None:
-            self._media_spin_anim.stop()
-            self._media_spin = 0.0
-            if self.is_media_pulled():
-                self.set_media_pulled(False)
-            if self.is_case_open():
-                self.set_case_open(False)
-            if self.is_back_zoomed():
-                self.set_back_zoom(False)
+            if cb is not None:
+                cb()
 
         _schedule(launch_delay, _finish_launch)
-        _schedule(launch_delay + 1400, _reset_after)
+        _schedule(launch_delay + 1400, self._reset_after_launch)
 
     def inspect_by(self, dx_deg: float, dy_deg: float) -> None:
         if not self.is_back_zoomed():
@@ -2582,6 +2599,7 @@ class ShelfCanvas(QWidget):
         media_rx = inspect_pitch if pull_t > 0.005 else 0.0
         media_ry = inspect_yaw if pull_t > 0.005 else 0.0
         media_spin = self._media_spin if (selected and pull_t > 0.005) else 0.0
+        open_max_deg = self._launch_open_deg if (selected and self._launching_anim) else 174.0
         scroll_k = int(round(self._back_scroll)) if selected else 0
         gl_key = (
             base_w,
@@ -2591,6 +2609,7 @@ class ShelfCanvas(QWidget):
             round(q_rx, 2),
             round(q_ry, 2),
             round(open_t, 2),
+            round(open_max_deg, 1),
             round(pull_t, 2),
             round(media_rx, 1),
             round(media_ry, 1),
@@ -2646,6 +2665,7 @@ class ShelfCanvas(QWidget):
                 media_rx=media_rx,
                 media_ry=media_ry,
                 media_spin=media_spin,
+                open_max_deg=open_max_deg,
             )
             if gl_pix is not None and not gl_pix.isNull():
                 item.gl_cache = gl_pix
