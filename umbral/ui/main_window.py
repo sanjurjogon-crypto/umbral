@@ -1355,11 +1355,16 @@ class MainWindow(QMainWindow):
         )
         media_pix = QPixmap.fromImage(media_img)
         canvas = self.library.canvas
-        top_left = canvas.mapTo(self, QPoint(0, 0))
-        cx = float(top_left.x()) + float(canvas.width()) * 0.5
-        cy = float(top_left.y()) + float(canvas.height()) * 0.48
-        size = min(float(canvas.width()), float(canvas.height())) * 0.34
-        start_rect = QRectF(cx - size * 0.5, cy - size * 0.5, size, size)
+        local_rect = canvas.pulled_media_screen_rect()
+        if not local_rect.isEmpty():
+            top_left = canvas.mapTo(self, local_rect.topLeft().toPoint())
+            start_rect = QRectF(float(top_left.x()), float(top_left.y()), local_rect.width(), local_rect.height())
+        else:
+            top_left = canvas.mapTo(self, QPoint(0, 0))
+            cx = float(top_left.x()) + float(canvas.width()) * 0.5
+            cy = float(top_left.y()) + float(canvas.height()) * 0.48
+            size = min(float(canvas.width()), float(canvas.height())) * 0.34
+            start_rect = QRectF(cx - size * 0.5, cy - size * 0.5, size, size)
         self._launch_overlay.start(media_pix, is_disc, start_rect, on_black)
 
     def _open_manual_booklet(self, game: Game) -> None:

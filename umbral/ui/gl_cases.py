@@ -928,7 +928,7 @@ class Case3DRenderer:
                 cart_m = (
                     _mat4_translate(
                         0.0,
-                        0.04 * pull_t + rise_arc * (1.0 - fwd_t * 0.85),
+                        rise_arc * (1.0 - fwd_t),
                         -cam_z + 0.44 * fwd_t,
                     )
                     @ _mat4_rotate_x((box_tilt_x - 8.0 * open_t) * (1.0 - pull_t) + media_rx * pull_t)
@@ -1017,7 +1017,7 @@ class Case3DRenderer:
                         _mat4_translate(
                             0.0,
                             0.0,
-                            -cam_z + 0.42 * pull_t,
+                            -cam_z + 0.44 * pull_t,
                         )
                         @ _mat4_rotate_x(rx * (1.0 - pull_t) + media_rx * pull_t)
                         @ _mat4_rotate_y(ry * (1.0 - pull_t) + media_ry * pull_t)
@@ -1041,7 +1041,7 @@ class Case3DRenderer:
                         _mat4_translate(
                             0.0,
                             0.0,
-                            -cam_z + 0.42 * pull_t,
+                            -cam_z + 0.44 * pull_t,
                         )
                         @ _mat4_rotate_x(rx * (1.0 - pull_t) + media_rx * pull_t)
                         @ _mat4_rotate_y(ry * (1.0 - pull_t) + media_ry * pull_t)

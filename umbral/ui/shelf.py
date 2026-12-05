@@ -1964,6 +1964,49 @@ class ShelfCanvas(QWidget):
     def toggle_media_pulled(self) -> None:
         self.set_media_pulled(not self.is_media_pulled())
 
+    def pulled_media_screen_rect(self) -> QRectF:
+        """Return the exact screen QRectF (in ShelfCanvas coords) of the pulled disc/cartridge."""
+        item = self._current_item()
+        if item is None:
+            return QRectF()
+        from .media_templates import cartridge_box_layout, media_kind_for_profile
+
+        center_x, center_y, cover_w, cover_h, gap = self._layout()
+        geometry = self._slot_geometry(self.index, gap, cover_w)
+        if geometry is None:
+            return QRectF()
+        target = self._case_rect(item, geometry, center_x, center_y, cover_w, cover_h)
+        scale_boost = 1.0 + 0.44 + 0.16
+        target = QRectF(
+            target.center().x() - (target.width() * scale_boost) / 2.0,
+            target.center().y() - (target.height() * scale_boost) / 2.0 - cover_h * 0.04,
+            target.width() * scale_boost,
+            target.height() * scale_boost,
+        )
+        out_h = max(64, int(round(target.height() * 1.90)))
+        aspect_box = max(0.25, float(target.width()) / max(1.0, float(target.height())))
+        box_h = 1.0
+        box_w = box_h * aspect_box
+        box_d = 0.115 * max(0.65, min(1.25, item.profile.depth_scale))
+        view_h = box_h * (float(out_h) / max(1.0, float(target.height())))
+        tan_half = math.tan(math.radians(13.0))
+        cam_z = ((view_h * 0.5) / tan_half + box_d * 0.5) * 1.14
+        z_dist = max(0.2, cam_z - 0.44)
+        world_to_px = float(out_h) / (2.0 * z_dist * tan_half)
+
+        media_kind = media_kind_for_profile(item.profile.key)
+        if item.profile.shell_kind == "cardboard" or media_kind == "cartridge":
+            cw_layout, ch_layout, _ = cartridge_box_layout(item.profile.key, box_w, box_h)
+            c_scale = max(1.35, min(1.05 / max(0.05, cw_layout), 0.78 / max(0.05, ch_layout)))
+            px_w = cw_layout * c_scale * world_to_px
+            px_h = ch_layout * c_scale * world_to_px
+        else:
+            disc_r = min(box_w, box_h) * 0.39 * 1.35
+            px_w = (2.0 * disc_r) * world_to_px
+            px_h = px_w
+        c = target.center()
+        return QRectF(c.x() - px_w * 0.5, c.y() - px_h * 0.5, px_w, px_h)
+
     def _get_media_spin(self) -> float:
         return self._media_spin
 
