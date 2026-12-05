@@ -2002,7 +2002,17 @@ def _paint_sega_or_retro(painter: QPainter, frame: QRectF, inner: QRectF, profil
     )
 
 
+def _paint_steelbook(painter: QPainter, frame: QRectF, inner: QRectF, _profile: CaseProfile) -> None:
+    del inner
+    painter.save()
+    painter.setPen(QPen(QColor(226, 232, 240, 150), max(1.5, frame.width() * 0.012)))
+    painter.setBrush(Qt.NoBrush)
+    painter.drawRoundedRect(frame.adjusted(1.0, 1.0, -1.0, -1.0), 5.0, 5.0)
+    painter.restore()
+
+
 _OVERLAY_PAINTERS: dict[str, Callable[[QPainter, QRectF, QRectF, CaseProfile], None]] = {
+    "steelbook": _paint_steelbook,
     "switch2": _paint_switch2,
     "switch": _paint_switch,
     "3ds": _paint_3ds,

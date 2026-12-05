@@ -707,6 +707,7 @@ def detect(
                 suffix in AMBIGUOUS_EXTENSIONS
                 and rom.is_file()
                 and rom.stat().st_size > 0
+                and rom_system(rom) is None
                 and not any(tok in lower_name for tok in _NON_GAME_ISO_TOKENS)
             ):
                 compat = [p for p in auto_profiles if suffix in p.rom_extensions]
@@ -791,17 +792,26 @@ def detect(
                 pc_roots.append(Path(folder))
         existing_pc_roots = [str(p) for p in _unique_roots(pc_roots) if p.is_dir()]
         if existing_pc_roots:
+            claimed_exes = {
+                str(Path(g.executable)).lower()
+                for g in games
+                if g.executable and g.source in {"steam", "epic", "gog", "xbox", "itch", "battlenet"}
+            }
             standalone_hits = discover_standalone_games(
                 existing_pc_roots,
                 exclude_executables=[emu.executable for emu in found_emulators if emu.executable],
                 include_steam=True,
                 roots_override=[Path(p) for p in existing_pc_roots],
             )
-            added_pc = 0
             for cand in standalone_hits:
-                if cand.score >= 4 and cand.engine and cand.executable.is_file() and cand.executable.stat().st_size > 0:
+                if (
+                    cand.score >= 4
+                    and cand.engine
+                    and cand.executable.is_file()
+                    and cand.executable.stat().st_size > 0
+                    and str(cand.executable).lower() not in claimed_exes
+                ):
                     games.append(cand.to_game())
-                    added_pc += 1
                     diagnostics.append(f"Juego PC (.exe): {cand.title} -> {cand.executable}")
     except Exception:  # noqa: BLE001 - el escaneo standalone no debe tumbar detect()
         pass

@@ -660,7 +660,7 @@ def xbox_roots() -> list[Path]:
     roots: list[Path] = []
     if os.name != "nt":
         return roots
-    for drive in ("C", "D", "E", "F", "G"):
+    for drive in "CDEFGHIJKLMNOPQRSTUVWXYZ":
         cand = Path(f"{drive}:\\XboxGames")
         if cand.is_dir():
             roots.append(cand)
@@ -809,7 +809,9 @@ def store_statuses() -> list[tuple[str, str, bool]]:
     gog_found = bool(gog_roots()) or bool(_gog_registry_games())
     xbox_found = bool(xbox_roots())
     itch_found = bool(os.environ.get("APPDATA")) and (Path(os.environ["APPDATA"]) / "itch").is_dir()
-    bnet_found = Path(r"C:\Program Files (x86)\Battle.net").is_dir() or bool(battlenet_games())
+    bnet_found = Path(r"C:\Program Files (x86)\Battle.net").is_dir() or Path(
+        r"C:\ProgramData\Battle.net"
+    ).is_dir()
     return [
         ("steam", "Steam", steam_found),
         ("epic", "Epic Games", epic_found),

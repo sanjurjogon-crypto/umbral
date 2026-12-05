@@ -387,6 +387,18 @@ def build_tray_image(profile: CaseProfile, box_w: float = 1.0, box_h: float = 1.
 
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing, True)
+    base_grad = QLinearGradient(0, 0, w, h)
+    base_grad.setColorAt(0.0, tray.darker(115))
+    base_grad.setColorAt(0.5, tray)
+    base_grad.setColorAt(1.0, tray.darker(125))
+    p.fillRect(0, 0, w, h, base_grad)
+
+    # Molded perimeter rim & inner recess lip
+    p.setPen(QPen(tray.darker(155), 3.0))
+    p.setBrush(Qt.NoBrush)
+    p.drawRoundedRect(QRectF(6, 6, w - 12, h - 12), 10, 10)
+    p.setPen(QPen(tray.lighter(122), 1.4))
+    p.drawRoundedRect(QRectF(12, 12, w - 24, h - 24), 8, 8)
     cx, cy = w * 0.5, h * 0.5
     kind = media_kind_for_profile(profile.key)
 

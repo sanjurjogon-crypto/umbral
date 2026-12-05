@@ -1859,6 +1859,10 @@ class LaunchTransitionOverlay(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(16)
         self._timer.timeout.connect(self._tick)
+        self._auto_hide_timer = QTimer(self)
+        self._auto_hide_timer.setSingleShot(True)
+        self._auto_hide_timer.setInterval(5200)
+        self._auto_hide_timer.timeout.connect(self.fade_out_and_hide)
         self.hide()
 
     def start(self, media_pix: QPixmap, is_disc: bool, start_rect: QRectF, on_black) -> None:
@@ -1871,6 +1875,7 @@ class LaunchTransitionOverlay(QWidget):
         self._fading_out = False
         self._black_alpha = 0.0
         self._angle = 0.0
+        self._auto_hide_timer.stop()
         now = time.monotonic()
         self._start_ts = now
         self._last_ts = now
@@ -1885,6 +1890,7 @@ class LaunchTransitionOverlay(QWidget):
         cb = self._on_black
         self._on_black = None
         self._timer.stop()
+        self._auto_hide_timer.stop()
         self.hide()
         if cb is not None:
             cb()
@@ -1928,7 +1934,7 @@ class LaunchTransitionOverlay(QWidget):
             self._on_black = None
             if cb is not None:
                 cb()
-            QTimer.singleShot(5200, self.fade_out_and_hide)
+            self._auto_hide_timer.start()
 
     def paintEvent(self, event) -> None:
         import time

@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import sys
 from datetime import datetime, timezone
 from dataclasses import asdict
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRect, Qt, QTimer, QUrl, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer, QUrl, QVariantAnimation
 from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -37,7 +38,7 @@ from ..detect import DETECTION_VERSION, working_dir_for
 from ..downloads import Download, emulator_for, mark_seen
 from ..launcher import LaunchError, ProcessWatcher, SteamWatcher, diagnostic_text, launch_game, steam_app_id, validate
 from ..models import Emulator, Game, now_iso, slugify
-from ..paths import assets_dir, data_dir, executable_file_filter, path_key as _path_key
+from ..paths import assets_dir, data_dir, downloads_dir, executable_file_filter, path_key as _path_key
 from ..relink import missing_parts, relink, relocate_missing_paths
 from ..scan import DetectWorker, ScanWorker
 from ..standalone import StandaloneCandidate
@@ -626,7 +627,7 @@ class MainWindow(QMainWindow):
     def _start_background_tasks(self) -> None:
         if self._closing:
             return
-        if self.detect_worker is None and not self._bootstrapped:
+        if not getattr(self, "_detect_started", False):
             self._detect_and_merge()
         QTimer.singleShot(900, self._fetch_missing_covers)
         QTimer.singleShot(900, self._auto_check_updates)
@@ -636,6 +637,7 @@ class MainWindow(QMainWindow):
         if self._closing or self._bootstrapped:
             return
         self._bootstrapped = True
+        self._detect_started = False
         stored = self.store.settings.get("emulators", [])
         self.emulators = [
             Emulator.from_dict(item) for item in stored if isinstance(item, dict)
@@ -804,6 +806,7 @@ class MainWindow(QMainWindow):
                 self._detect_announce = True
                 self.toast.show_message(start_message if prune else busy_message)
             return
+        self._detect_started = True
         self._detect_announce = announce
         self.detect_worker = DetectWorker(
             self.store.settings.get("emulator_paths", {}),
@@ -1371,11 +1374,14 @@ class MainWindow(QMainWindow):
         dialog = ManualBookletDialog(game, self.store, self)
         dialog.notes_saved.connect(lambda _gid: self._refresh_all())
         dialog.exec()
+        dialog.deleteLater()
 
     def _execute_launch(self, game: Game) -> None:
         try:
             process, log_path = launch_game(game)
         except LaunchError as error:
+            if self._launch_overlay.isVisible():
+                self._launch_overlay.fade_out_and_hide()
             self._show_error(error.summary, error.details, game)
             return
 
@@ -2778,7 +2784,9 @@ class MainWindow(QMainWindow):
             self.library.canvas.scroll_synopsis(direction * 18.0)
 
     def _gamepad_favorite(self) -> None:
-        if self._current_page_key in ("library", "favorites"):
+        if QApplication.activeModalWidget() is not None:
+            return
+        if self._current_page_key in ("library", "favorites") and self.library._view_mode == "shelf":
             game = self.library.canvas.current_game()
             if game is not None:
                 game.favorite = not game.favorite

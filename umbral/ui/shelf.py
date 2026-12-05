@@ -607,6 +607,8 @@ class ShelfItem:
     refl_cache_key: tuple = ()
     gl_cache: Optional[QPixmap] = None
     gl_cache_key: tuple = ()
+    gl_refl_cache: Optional[QPixmap] = None
+    gl_refl_cache_key: tuple = ()
     back_max_scroll: float = 0.0
 
 
@@ -1046,6 +1048,8 @@ class ShelfCanvas(QWidget):
             if dist > 4:
                 item.gl_cache = None
                 item.gl_cache_key = ()
+                item.gl_refl_cache = None
+                item.gl_refl_cache_key = ()
                 item.back_cache = None
                 item.back_cache_key = ()
                 item.refl_cache = None
@@ -2745,31 +2749,40 @@ class ShelfCanvas(QWidget):
             self._render_gl_case(item, geometry, center_x, center_y, cover_w, cover_h, selected)
         )
         if gl_pix is not None and not gl_pix.isNull():
-            # Mirror the actual 3D-rendered case so silhouette & rotation match 1:1
-            mirrored = QPixmap(gl_pix.size())
-            mirrored.fill(Qt.transparent)
-            mp = QPainter(mirrored)
-            mp.setRenderHint(QPainter.SmoothPixmapTransform)
-            mp.translate(0.0, float(gl_pix.height()))
-            mp.scale(1.0, -1.0)
-            mp.drawPixmap(
-                QRectF(0.0, 0.0, float(gl_pix.width()), float(gl_pix.height())),
-                gl_pix,
-                QRectF(gl_pix.rect()),
-            )
-            mp.resetTransform()
-            mp.setCompositionMode(QPainter.CompositionMode_DestinationIn)
-            fade_grad = QLinearGradient(0.0, 0.0, 0.0, float(gl_pix.height()))
-            fade_grad.setColorAt(0.0, QColor(0, 0, 0, 225))
-            fade_grad.setColorAt(0.42, QColor(0, 0, 0, 95))
-            fade_grad.setColorAt(0.82, QColor(0, 0, 0, 14))
-            fade_grad.setColorAt(1.0, QColor(0, 0, 0, 0))
-            mp.fillRect(mirrored.rect(), QBrush(fade_grad))
-            mp.end()
+            if item.gl_refl_cache is not None and item.gl_refl_cache_key == item.gl_cache_key:
+                mirrored = item.gl_refl_cache
+            else:
+                # Mirror the actual 3D-rendered case so silhouette & rotation match 1:1
+                mirrored = QPixmap(gl_pix.size())
+                mirrored.fill(Qt.transparent)
+                mp = QPainter(mirrored)
+                mp.setRenderHint(QPainter.SmoothPixmapTransform)
+                mp.translate(0.0, float(gl_pix.height()))
+                mp.scale(1.0, -1.0)
+                mp.drawPixmap(
+                    QRectF(0.0, 0.0, float(gl_pix.width()), float(gl_pix.height())),
+                    gl_pix,
+                    QRectF(gl_pix.rect()),
+                )
+                mp.resetTransform()
+                mp.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+                fade_grad = QLinearGradient(0.0, 0.0, 0.0, float(gl_pix.height()))
+                fade_grad.setColorAt(0.0, QColor(0, 0, 0, 225))
+                fade_grad.setColorAt(0.42, QColor(0, 0, 0, 95))
+                fade_grad.setColorAt(0.82, QColor(0, 0, 0, 14))
+                fade_grad.setColorAt(1.0, QColor(0, 0, 0, 0))
+                mp.fillRect(mirrored.rect(), QBrush(fade_grad))
+                mp.end()
+                item.gl_refl_cache = mirrored
+                item.gl_refl_cache_key = item.gl_cache_key
 
+            open_t = self._case_open if selected else 0.0
+            pull_t = self._media_pull if selected else 0.0
             pad_y = (out_h - target.height()) * 0.5
             gap = max(4.0, target.height() * 0.025)
-            refl_y = target.bottom() + gap - pad_y
+            horizon_y = _shelf_horizon_y(center_y, cover_h)
+            base_bottom = max(target.bottom(), horizon_y) if (selected and open_t > 0.01) else target.bottom()
+            refl_y = base_bottom + gap - pad_y
             draw_rect = QRectF(
                 target.center().x() - out_w / 2.0,
                 refl_y,
@@ -2778,9 +2791,9 @@ class ShelfCanvas(QWidget):
             )
             painter.save()
             # Subtle elliptical contact shadow grounding the 3D case on the glass floor
-            shadow_w = target.width() * 0.92
+            shadow_w = target.width() * (0.92 + 0.95 * open_t)
             shadow_h = max(8.0, target.height() * 0.055)
-            shadow_cy = target.bottom() + gap * 0.65
+            shadow_cy = base_bottom + gap * 0.65
             shadow_grad = QRadialGradient(target.center().x(), shadow_cy, shadow_w * 0.55)
             shadow_grad.setColorAt(0.0, QColor(0, 0, 0, int(115 * strength)))
             shadow_grad.setColorAt(0.65, QColor(0, 0, 0, int(42 * strength)))
@@ -2789,7 +2802,8 @@ class ShelfCanvas(QWidget):
             painter.setBrush(QBrush(shadow_grad))
             painter.drawEllipse(QPointF(target.center().x(), shadow_cy), shadow_w * 0.52, shadow_h)
 
-            painter.setOpacity((0.50 if selected else 0.40) * strength)
+            open_fade = max(0.18, 1.0 - 0.72 * max(open_t, pull_t))
+            painter.setOpacity((0.50 if selected else 0.40) * strength * open_fade)
             painter.drawPixmap(draw_rect, mirrored, QRectF(mirrored.rect()))
             painter.restore()
             return

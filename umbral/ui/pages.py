@@ -1420,9 +1420,10 @@ class StatsPage(QWidget):
         most_body = QVBoxLayout(self.most_played_frame)
         most_body.setContentsMargins(18, 16, 18, 16)
         most_body.setSpacing(4)
+        heading_font = active_style().heading_font or "Cinzel"
         self.most_played_title = QLabel("Todavía no hay datos")
         self.most_played_title.setStyleSheet(
-            'font-family: "Cinzel"; font-size: 16px; font-weight: 500; letter-spacing: 1px;'
+            f'font-family: "{heading_font}"; font-size: 16px; font-weight: 500; letter-spacing: 1px;'
         )
         self.most_played_detail = QLabel("Juega algo y aquí aparecerá tu título con más horas.")
         self.most_played_detail.setObjectName("muted")
@@ -1587,7 +1588,9 @@ class HealthPage(QWidget):
                     )
                     self.body.addWidget(row)
                 elif action_target == "__add_folder__":
-                    self.body.addWidget(HealthRow(level, title_text, detail))
+                    row = HealthRow(level, title_text, detail, "Añadir carpeta")
+                    row.action_clicked.connect(lambda _checked=False: self.add_folder_requested.emit())
+                    self.body.addWidget(row)
                 else:
                     self.body.addWidget(HealthRow(level, title_text, detail))
 

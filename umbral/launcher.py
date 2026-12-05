@@ -145,8 +145,51 @@ def launch_game(game: Game) -> tuple[subprocess.Popen, Path]:
     return process, log_path
 
 
+_XINPUT_PACKETS: dict[int, int] = {}
+_XINPUT_LAST_ACTIVE: float = 0.0
+_XINPUT_DLL = None
+
+
+def _poll_xinput_activity() -> float:
+    global _XINPUT_DLL, _XINPUT_LAST_ACTIVE
+    if os.name != "nt":
+        return 0.0
+    try:
+        import ctypes
+
+        if _XINPUT_DLL is None:
+            for dll_name in ("xinput1_4", "xinput9_1_0", "xinput1_3"):
+                try:
+                    _XINPUT_DLL = ctypes.WinDLL(dll_name)
+                    break
+                except OSError:
+                    continue
+            if _XINPUT_DLL is None:
+                _XINPUT_DLL = False
+        if not _XINPUT_DLL:
+            return _XINPUT_LAST_ACTIVE
+
+        class _XINPUT_STATE(ctypes.Structure):
+            _fields_ = [("dwPacketNumber", ctypes.c_uint32), ("Gamepad", ctypes.c_byte * 12)]
+
+        state = _XINPUT_STATE()
+        now = time.monotonic()
+        for idx in range(4):
+            if _XINPUT_DLL.XInputGetState(idx, ctypes.byref(state)) == 0:
+                prev = _XINPUT_PACKETS.get(idx)
+                pkt = int(state.dwPacketNumber)
+                if prev is None:
+                    _XINPUT_PACKETS[idx] = pkt
+                elif pkt != prev:
+                    _XINPUT_PACKETS[idx] = pkt
+                    _XINPUT_LAST_ACTIVE = now
+        return _XINPUT_LAST_ACTIVE
+    except Exception:
+        return _XINPUT_LAST_ACTIVE
+
+
 def windows_idle_seconds() -> float:
-    """Return seconds since last keyboard/mouse input on Windows (0.0 elsewhere)."""
+    """Return seconds since last keyboard/mouse/XInput-gamepad input on Windows (0.0 elsewhere)."""
     if os.name != "nt":
         return 0.0
     try:
@@ -161,7 +204,12 @@ def windows_idle_seconds() -> float:
             return 0.0
         tick = ctypes.windll.kernel32.GetTickCount() & 0xFFFFFFFF
         elapsed_ms = (tick - lii.dwTime) & 0xFFFFFFFF
-        return float(elapsed_ms) / 1000.0
+        km_idle = float(elapsed_ms) / 1000.0
+        last_pad = _poll_xinput_activity()
+        if last_pad > 0.0:
+            pad_idle = max(0.0, time.monotonic() - last_pad)
+            return min(km_idle, pad_idle)
+        return km_idle
     except Exception:
         return 0.0
 
@@ -195,7 +243,6 @@ class ProcessWatcher(QThread):
 
     def stop(self) -> None:
         self._stop.set()
-        self._close_job()
 
     def elapsed_seconds(self) -> int:
         self._sample_active()
@@ -298,6 +345,7 @@ class SteamWatcher(QThread):
         self._launch_timeout = launch_timeout
         self._poll_interval = poll_interval
         self._working_dir = str(working_dir or "").strip()
+        self._cached_exe_names: Optional[set[str]] = None
         self._started_at: Optional[float] = None
         self._active_seconds = 0.0
         self._last_sample: Optional[float] = None
@@ -306,10 +354,18 @@ class SteamWatcher(QThread):
     def _dir_process_running(self) -> bool:
         if os.name != "nt" or not self._working_dir:
             return False
-        folder = Path(self._working_dir)
-        if not folder.is_dir():
-            return False
-        exe_names = {p.name.lower() for p in folder.rglob("*.exe") if p.is_file()}
+        if self._cached_exe_names is None:
+            folder = Path(self._working_dir)
+            if not folder.is_dir():
+                self._cached_exe_names = set()
+            else:
+                skip = {"unitycrashhandler64.exe", "unitycrashhandler32.exe", "crashreportclient.exe"}
+                self._cached_exe_names = {
+                    p.name.lower()
+                    for p in folder.rglob("*.exe")
+                    if p.is_file() and p.name.lower() not in skip
+                }
+        exe_names = self._cached_exe_names
         if not exe_names:
             return False
         try:
@@ -362,6 +418,7 @@ class SteamWatcher(QThread):
             if updating:
                 deadline = max(deadline, time.monotonic() + 30.0)
             if time.monotonic() >= deadline:
+                self.finished_ok.emit(0, 0, self._log_path)
                 return
             self._stop_event.wait(min(0.5, self._poll_interval))
 

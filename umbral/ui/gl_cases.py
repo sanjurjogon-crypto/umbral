@@ -114,6 +114,8 @@ def material_params(shell_kind: str) -> tuple[float, float, float]:
     """Return (shininess, spec_strength, fresnel_strength) for a case material."""
     if shell_kind == "cardboard":
         return (16.0, 0.09, 0.05)
+    if shell_kind == "steelbook":
+        return (96.0, 0.58, 0.32)
     if shell_kind == "jewel_clear":
         return (84.0, 0.46, 0.26)
     return (52.0, 0.34, 0.18)
@@ -1097,22 +1099,24 @@ class Case3DRenderer:
                             media_nmat,
                         )
                         gl.glDepthMask(True)
-                    # Raised center spindle hub (only when seated in tray)
-                    if pull_t < 0.2:
-                        self._draw_part(
-                            gl,
-                            _build_disc_mesh(hole_r * 0.95, 0.004, m_zf + 0.004, segments=24),
-                            _solid_rgba_image("#1e293b"),
-                            media_mvp,
-                            media_nmat,
-                        )
+                    # Raised center spindle hub anchored to the tray (stays in tray when disc lifts)
+                    self._draw_part(
+                        gl,
+                        _build_disc_mesh(hole_r * 0.95, 0.004, tray_d * 0.5 + 0.004, segments=24),
+                        _solid_rgba_image("#1e293b"),
+                        tray_mvp,
+                        tray_nmat,
+                    )
 
-                # Continuous living-hinge bridge at spine (-box_w * 0.5, 0, 0) to seal seam cleanly
-                hinge_m = model @ _mat4_translate(-box_w * 0.5, 0.0, 0.0)
+                # Continuous living-hinge bridge at spine using solid interior plastic color (not exterior spine!)
+                shell_col = QColor(profile.shell_color)
+                interior_col = shell_col.darker(230) if shell_col.lightness() > 80 else QColor("#161a23")
+                hinge_r = max(0.006, half_d * 0.40)
+                hinge_m = model @ _mat4_translate(-box_w * 0.5 + hinge_r * 0.35, 0.0, 0.0)
                 self._draw_part(
                     gl,
-                    _build_hinge_cylinder(max(0.1, box_h - corner_r * 0.85), max(0.008, half_d * 0.46)),
-                    spine_img,
+                    _build_hinge_cylinder(max(0.1, box_h - corner_r * 0.85), hinge_r),
+                    _solid_rgba_image(interior_col.name()),
                     proj @ hinge_m,
                     hinge_m[:3, :3],
                 )
@@ -1137,32 +1141,36 @@ class Case3DRenderer:
                 for face_name, verts in lid_mesh.items():
                     self._draw_part(gl, verts, lid_tex[face_name], lid_mvp, lid_nmat)
 
-                # 3D printed manual / booklet tucked under the inner-left clips
+                # 3D printed manual / booklet tucked under the inner-left clips (leave room for PS2/GC memory card slot)
                 manual_img = build_manual_cover_image(raw_cover_img, profile, game_title)
-                manual_w = box_w * 0.78
-                manual_h = box_h * 0.82
-                manual_d = 0.010
-                manual_m = lid_pivot @ _mat4_translate(-box_w * 0.03, 0.0, -lid_d * 0.5 - manual_d * 0.5 - 0.002)
+                has_mc_slot = (profile.key or "").strip().lower() in {"ps2", "gamecube"}
+                manual_w = box_w * 0.76
+                manual_h = box_h * (0.64 if has_mc_slot else 0.80)
+                manual_y = -box_h * 0.11 if has_mc_slot else 0.0
+                manual_d = 0.008
+                manual_m = lid_pivot @ _mat4_translate(-box_w * 0.02, manual_y, -lid_d * 0.5 - manual_d * 0.5 - 0.002)
                 self._draw_part(
                     gl,
-                    _build_flat_quad(manual_w, manual_h, -manual_d * 0.5 - 0.001, facing=-1.0),
+                    _build_simple_box(manual_w * 0.94, manual_h * 0.94, manual_d * 0.75),
+                    _solid_rgba_image("#d8dee9"),
+                    proj @ manual_m,
+                    manual_m[:3, :3],
+                )
+                self._draw_part(
+                    gl,
+                    _build_flat_quad(manual_w, manual_h, -manual_d * 0.5 - 0.0025, facing=-1.0),
                     manual_img,
                     proj @ manual_m,
                     manual_m[:3, :3],
                 )
-                self._draw_part(
-                    gl,
-                    _build_simple_box(manual_w, manual_h, manual_d),
-                    _solid_rgba_image("#e2e8f0"),
-                    proj @ manual_m,
-                    manual_m[:3, :3],
-                )
 
-                # Two 3D manual clips on the opaque inner left face holding the booklet
-                clip_img = _solid_rgba_image("#111827")
-                clip_verts = _build_simple_box(box_w * 0.08, box_h * 0.032, 0.010)
-                for cy in (box_h * 0.30, -box_h * 0.30):
-                    clip_m = lid_pivot @ _mat4_translate(box_w * 0.34, cy, -lid_d * 0.5 - 0.016)
+                # Two 3D manual clips anchored to the inner lid plastic gripping the manual's outer edge
+                clip_col = interior_col.darker(140)
+                clip_img = _solid_rgba_image(clip_col.name())
+                clip_d = manual_d + 0.007
+                clip_verts = _build_simple_box(box_w * 0.08, box_h * 0.032, clip_d)
+                for cy in (manual_y + manual_h * 0.34, manual_y - manual_h * 0.34):
+                    clip_m = lid_pivot @ _mat4_translate(box_w * 0.36, cy, -lid_d * 0.5 - clip_d * 0.5)
                     self._draw_part(gl, clip_verts, clip_img, proj @ clip_m, clip_m[:3, :3])
 
             self._prog.release()

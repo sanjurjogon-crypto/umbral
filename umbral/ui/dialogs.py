@@ -924,12 +924,12 @@ class AddGameDialog(QDialog):
         return self._game
 
     def _open_cover_picker(self) -> None:
-        title = self.title_edit.text().strip() or (self._editing.title if self._editing else "")
+        title = self.title_edit.text().strip() or (self._existing.title if self._existing else "")
         if not title:
             QMessageBox.information(self, "Falta título", "Escribe primero el título del juego.")
             return
         sys_key = str(self.system_combo.currentData() or "pc")
-        temp_game = self._editing or Game(
+        temp_game = self._existing or Game(
             id=slugify(f"{sys_key}-{title}"),
             title=title,
             system=self.system_combo.currentText(),
@@ -1908,8 +1908,8 @@ class ManualBookletDialog(QDialog):
 class _CoverSearchWorker(QThread):
     ready = Signal(list)
 
-    def __init__(self, title: str, system_key: str) -> None:
-        super().__init__()
+    def __init__(self, title: str, system_key: str, parent: Optional[QObject] = None) -> None:
+        super().__init__(parent)
         self.title = title
         self.system_key = system_key
 
@@ -1977,9 +1977,21 @@ class CoverPickerDialog(QDialog):
         close_row.addWidget(cancel_btn)
         root.addLayout(close_row)
 
+        self.finished.connect(self._stop_worker)
         self._search()
 
+    def _stop_worker(self) -> None:
+        if self._worker is not None:
+            try:
+                self._worker.ready.disconnect(self._populate)
+            except (RuntimeError, TypeError):
+                pass
+            if self._worker.isRunning():
+                self._worker.wait(500)
+            self._worker = None
+
     def _search(self) -> None:
+        self._stop_worker()
         while self._grid.count():
             item = self._grid.takeAt(0)
             if item.widget() is not None:
@@ -1989,7 +2001,7 @@ class CoverPickerDialog(QDialog):
             self.status_lbl.setText("Escribe un título para buscar.")
             return
         self.status_lbl.setText(f"Buscando carátulas para «{query}»…")
-        self._worker = _CoverSearchWorker(query, self.game.system_key)
+        self._worker = _CoverSearchWorker(query, self.game.system_key, self)
         self._worker.ready.connect(self._populate)
         self._worker.start()
 
@@ -2030,6 +2042,5 @@ class CoverPickerDialog(QDialog):
         self.accept()
 
     def closeEvent(self, event) -> None:
-        if self._worker is not None and self._worker.isRunning():
-            self._worker.wait(500)
+        self._stop_worker()
         super().closeEvent(event)
