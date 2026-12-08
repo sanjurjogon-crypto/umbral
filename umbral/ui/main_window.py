@@ -52,6 +52,7 @@ from ..relink import missing_parts, relink, relocate_missing_paths
 from ..scan import DetectWorker, ScanWorker
 from ..standalone import StandaloneCandidate
 from ..store import Store
+from ..stores import sync_store_playtimes
 from ..synopsis import SynopsisWorker, cached_synopsis, needs_synopsis
 from ..profiles import EmulatorProfile, all_profiles, custom_profiles
 from ..updater import UpdateError, UpdateInfo, apply_update, backup_data, is_newer
@@ -627,6 +628,7 @@ class MainWindow(QMainWindow):
             return
         self._waiting_startup_reveal = False
         try:
+            self.library.canvas.prewarm_nearby(4)
             self.library.canvas.repaint()
             QApplication.processEvents()
         except Exception:
@@ -646,9 +648,9 @@ class MainWindow(QMainWindow):
         if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
             if not self._external_timer.isActive():
                 self._external_timer.start()
-        QTimer.singleShot(900, self._fetch_missing_covers)
-        QTimer.singleShot(900, self._auto_check_updates)
-        QTimer.singleShot(900, self._restore_known_update)
+        QTimer.singleShot(2500, self._fetch_missing_covers)
+        QTimer.singleShot(2500, self._auto_check_updates)
+        QTimer.singleShot(2500, self._restore_known_update)
 
     def _bootstrap(self, defer_background: bool = False) -> None:
         if self._closing or self._bootstrapped:
@@ -659,6 +661,8 @@ class MainWindow(QMainWindow):
         self.emulators = [
             Emulator.from_dict(item) for item in stored if isinstance(item, dict)
         ]
+        if sync_store_playtimes(self.store.games) > 0:
+            self.store.save_library()
         self._refresh_all()
         notice = getattr(self.store, "recovery_notice", "")
         if notice:
@@ -873,6 +877,7 @@ class MainWindow(QMainWindow):
             )
 
         self.store.merge_detected(result.games)
+        sync_store_playtimes(self.store.games)
         if prune:
             removed = self.store.prune_missing({game.id for game in result.games})
 

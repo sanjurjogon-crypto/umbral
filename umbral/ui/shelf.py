@@ -1033,6 +1033,27 @@ class ShelfCanvas(QWidget):
             self.selection_changed.emit(game)
         self.update()
 
+    def prewarm_nearby(self, radius: int = 4) -> None:
+        """Pre-render 3D GL cases around current index so early shelf scrolling is instant."""
+        if not self.items or os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
+            return
+        center_x, center_y, cover_w, cover_h, gap = self._layout()
+        start = max(0, self.index - radius)
+        end = min(len(self.items) - 1, self.index + radius)
+        for pos in range(start, end + 1):
+            geometry = self._slot_geometry(pos, gap, cover_w)
+            if geometry is None:
+                continue
+            self._render_gl_case(
+                self.items[pos],
+                geometry,
+                center_x,
+                center_y,
+                cover_w,
+                cover_h,
+                selected=(pos == self.index),
+            )
+
     def set_stage_style(self, stage: str) -> None:
         clean = (stage or "default").strip().lower()
         if clean not in {"default", "wood", "dark_glass", "led_showcase", "minimal"}:

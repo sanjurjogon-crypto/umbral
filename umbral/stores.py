@@ -792,8 +792,122 @@ def battlenet_games() -> list[Game]:
     return list(games.values())
 
 
+def _steam_app_id_for_game(game: Game) -> str:
+    args = list(game.arguments or [])
+    for idx, arg in enumerate(args):
+        if arg == "-applaunch" and idx + 1 < len(args):
+            cand = str(args[idx + 1]).strip()
+            if cand.isdigit():
+                return cand
+    m = re.search(r"AppID de Steam:\s*(\d+)", game.notes or "")
+    return m.group(1) if m else ""
+
+
+def steam_local_playtimes(roots: Iterable[Path] | None = None) -> dict[str, tuple[int, int]]:
+    """Parse Steam userdata/*/config/localconfig.vdf -> {app_id: (playtime_minutes, last_played_ts)}."""
+    result: dict[str, tuple[int, int]] = {}
+    search_roots = list(roots) if roots is not None else steam_roots()
+    entry_re = re.compile(r'"(\d+)"\s*\{([^{}]*)\}', re.DOTALL)
+    play_re = re.compile(r'"Playtime"\s+"(\d+)"', re.IGNORECASE)
+    last_re = re.compile(r'"LastPlayed"\s+"(\d+)"', re.IGNORECASE)
+    for root in search_roots:
+        userdata = root / "userdata"
+        if not userdata.is_dir():
+            continue
+        for vdf in userdata.glob("*/config/localconfig.vdf"):
+            try:
+                text = vdf.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for m in entry_re.finditer(text):
+                app_id = m.group(1)
+                block = m.group(2)
+                pm = play_re.search(block)
+                lm = last_re.search(block)
+                if not pm and not lm:
+                    continue
+                mins = int(pm.group(1)) if pm else 0
+                last_ts = int(lm.group(1)) if lm else 0
+                prev_mins, prev_ts = result.get(app_id, (0, 0))
+                result[app_id] = (max(prev_mins, mins), max(prev_ts, last_ts))
+    return result
+
+
+def gog_galaxy_playtimes() -> dict[str, int]:
+    """Read GOG Galaxy galaxy-2.0.db GameTimes (minutes) if installed on Windows."""
+    if os.name != "nt":
+        return {}
+    progdata = os.environ.get("PROGRAMDATA", "")
+    if not progdata:
+        return {}
+    db_path = Path(progdata) / "GOG.com" / "Galaxy" / "storage" / "galaxy-2.0.db"
+    if not db_path.is_file():
+        return {}
+    out: dict[str, int] = {}
+    try:
+        import sqlite3
+
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=1.0)
+        try:
+            for rel_key, mins in con.execute("SELECT releaseKey, minutesInGame FROM GameTimes"):
+                if rel_key and str(rel_key).startswith("gog_"):
+                    gid = str(rel_key)[4:]
+                    if gid and mins:
+                        out[gid] = max(out.get(gid, 0), int(mins))
+        finally:
+            con.close()
+    except Exception:
+        pass
+    return out
+
+
+def sync_store_playtimes(
+    games: Iterable[Game],
+    steam_times: dict[str, tuple[int, int]] | None = None,
+    gog_times: dict[str, int] | None = None,
+) -> int:
+    """Contrast library games against Steam/GOG local playtime records; return count updated."""
+    from datetime import datetime, timezone
+
+    s_map = steam_times if steam_times is not None else steam_local_playtimes()
+    g_map = gog_times if gog_times is not None else gog_galaxy_playtimes()
+    updated = 0
+    for game in games:
+        changed = False
+        if game.source == "steam":
+            app_id = _steam_app_id_for_game(game)
+            if app_id and app_id in s_map:
+                mins, last_ts = s_map[app_id]
+                secs = mins * 60
+                if secs > int(game.playtime_seconds):
+                    game.playtime_seconds = secs
+                    changed = True
+                if secs > 0 and int(game.sessions) == 0:
+                    game.sessions = 1
+                    changed = True
+                if last_ts > 0:
+                    iso = datetime.fromtimestamp(last_ts, tz=timezone.utc).astimezone().isoformat(timespec="seconds")
+                    if not game.last_played or iso > game.last_played:
+                        game.last_played = iso
+                        changed = True
+        elif game.source == "gog":
+            m = re.search(r"ID de GOG:\s*(\d+)", game.notes or "")
+            gid = m.group(1) if m else ""
+            if gid and gid in g_map:
+                secs = g_map[gid] * 60
+                if secs > int(game.playtime_seconds):
+                    game.playtime_seconds = secs
+                    changed = True
+                if secs > 0 and int(game.sessions) == 0:
+                    game.sessions = 1
+                    changed = True
+        if changed:
+            updated += 1
+    return updated
+
+
 def store_games(scan_folders: Iterable[str] | None = None) -> list[Game]:
-    return [
+    found = [
         *steam_games(),
         *epic_games(),
         *gog_games(scan_folders),
@@ -801,6 +915,8 @@ def store_games(scan_folders: Iterable[str] | None = None) -> list[Game]:
         *itch_games(),
         *battlenet_games(),
     ]
+    sync_store_playtimes(found)
+    return found
 
 
 def store_statuses() -> list[tuple[str, str, bool]]:

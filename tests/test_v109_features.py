@@ -256,3 +256,44 @@ def test_external_session_tracker_confirms_exact_exe_and_rom() -> None:
     ev_end = tracker.poll([pc_game])
     assert len(ev_end) == 1
     assert ev_end[0][2] is True
+
+
+def test_steam_local_playtimes_and_sync(tmp_path: Path) -> None:
+    from umbral.stores import steam_local_playtimes, sync_store_playtimes
+
+    vdf_dir = tmp_path / "userdata" / "12345" / "config"
+    vdf_dir.mkdir(parents=True)
+    (vdf_dir / "localconfig.vdf").write_text(
+        '"UserLocalConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n\t\t\t\t"apps"\n\t\t\t\t{\n'
+        '\t\t\t\t\t"3763830"\n\t\t\t\t\t{\n\t\t\t\t\t\t"LastPlayed"\t\t"1796641605"\n\t\t\t\t\t\t"Playtime"\t\t"337"\n\t\t\t\t\t}\n'
+        '\t\t\t\t\t"570940"\n\t\t\t\t\t{\n\t\t\t\t\t\t"LastPlayed"\t\t"1796000000"\n\t\t\t\t\t\t"Playtime"\t\t"1200"\n\t\t\t\t\t}\n'
+        '\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n',
+        encoding="utf-8",
+    )
+    times = steam_local_playtimes(roots=[tmp_path])
+    assert times["3763830"] == (337, 1796641605)
+    assert times["570940"] == (1200, 1796000000)
+
+    dad = Game(
+        id="steam-3763830",
+        title="Dead as Disco Demo",
+        system="PC",
+        system_key="pc",
+        source="steam",
+        arguments=["-applaunch", "3763830"],
+        playtime_seconds=60,
+    )
+    ds = Game(
+        id="steam-570940",
+        title="DARK SOULS: REMASTERED",
+        system="PC",
+        system_key="pc",
+        source="steam",
+        arguments=["-applaunch", "570940"],
+        playtime_seconds=80000,  # already higher than Steam's 1200*60=72000
+    )
+    changed = sync_store_playtimes([dad, ds], steam_times=times, gog_times={})
+    assert changed == 2  # dad updated playtime+last_played, ds updated last_played
+    assert dad.playtime_seconds == 337 * 60
+    assert dad.sessions >= 1
+    assert ds.playtime_seconds == 80000
