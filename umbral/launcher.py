@@ -6,9 +6,9 @@ import shlex
 import subprocess
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from PySide6.QtCore import QThread, Signal
 
@@ -354,37 +354,7 @@ class SteamWatcher(QThread):
     def _dir_process_running(self) -> bool:
         if os.name != "nt" or not self._working_dir:
             return False
-        if self._cached_exe_names is None:
-            folder = Path(self._working_dir)
-            if not folder.is_dir():
-                self._cached_exe_names = set()
-            else:
-                skip = {"unitycrashhandler64.exe", "unitycrashhandler32.exe", "crashreportclient.exe"}
-                self._cached_exe_names = {
-                    p.name.lower()
-                    for p in folder.rglob("*.exe")
-                    if p.is_file() and p.name.lower() not in skip
-                }
-        exe_names = self._cached_exe_names
-        if not exe_names:
-            return False
-        try:
-            out = subprocess.check_output(
-                ["tasklist", "/NH", "/FO", "CSV"],
-                text=True,
-                errors="ignore",
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                timeout=3,
-            )
-            for line in out.splitlines():
-                parts = line.split('","')
-                if parts:
-                    proc_name = parts[0].strip('"').lower()
-                    if proc_name in exe_names:
-                        return True
-        except (OSError, subprocess.SubprocessError):
-            pass
-        return False
+        return _dir_has_running_exe(self._working_dir, _running_processes_windows())
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -432,3 +402,256 @@ class SteamWatcher(QThread):
                 self.finished_ok.emit(0, self.elapsed_seconds(), self._log_path)
                 return
             self._stop_event.wait(self._poll_interval)
+
+
+_IGNORED_EXTERNAL_EXES = {
+    "steam.exe",
+    "steamwebhelper.exe",
+    "epicgameslauncher.exe",
+    "galaxyclient.exe",
+    "battle.net.exe",
+    "itch.exe",
+    "explorer.exe",
+    "cmd.exe",
+    "powershell.exe",
+    "unitycrashhandler64.exe",
+    "unitycrashhandler32.exe",
+    "crashreportclient.exe",
+}
+
+
+def _norm_path(path_str: str) -> str:
+    raw = str(path_str or "").strip().strip('"')
+    if not raw:
+        return ""
+    return os.path.normcase(os.path.normpath(raw))
+
+
+def _running_processes_windows() -> list[tuple[int, str]]:
+    """Return [(pid, norm_exe_path)] for running Windows processes using Toolhelp32 + QueryFullProcessImageNameW."""
+    if os.name != "nt":
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        TH32CS_SNAPPROCESS = 0x00000002
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", wintypes.LONG),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        kernel32 = ctypes.windll.kernel32
+        snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if snap == wintypes.HANDLE(-1).value:
+            return []
+        results: list[tuple[int, str]] = []
+        try:
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+            buf = ctypes.create_unicode_buffer(1024)
+            while ok:
+                pid = int(entry.th32ProcessID)
+                if pid > 4:
+                    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+                    if handle:
+                        try:
+                            size = wintypes.DWORD(len(buf))
+                            if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                                results.append((pid, _norm_path(buf.value)))
+                        finally:
+                            kernel32.CloseHandle(handle)
+                ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+        finally:
+            kernel32.CloseHandle(snap)
+        return results
+    except Exception:
+        return []
+
+
+def _process_cmdline_windows(pid: int) -> str:
+    """Return lowercased/normalized command line for a Windows PID via NtQueryInformationProcess(60)."""
+    if os.name != "nt" or pid <= 4:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+        class UNICODE_STRING(ctypes.Structure):
+            _fields_ = [
+                ("Length", wintypes.USHORT),
+                ("MaximumLength", wintypes.USHORT),
+                ("Buffer", wintypes.LPWSTR),
+            ]
+
+        kernel32 = ctypes.windll.kernel32
+        ntdll = ctypes.windll.ntdll
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return ""
+        try:
+            needed = wintypes.ULONG(0)
+            ntdll.NtQueryInformationProcess(handle, 60, None, 0, ctypes.byref(needed))
+            buf_size = max(512, int(needed.value) + 64)
+            raw_buf = (ctypes.c_byte * buf_size)()
+            status = ntdll.NtQueryInformationProcess(handle, 60, raw_buf, buf_size, ctypes.byref(needed))
+            if status != 0:
+                return ""
+            ustr = UNICODE_STRING.from_buffer(raw_buf)
+            if not ustr.Buffer:
+                return ""
+            return str(ustr.Buffer).lower()
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        return ""
+
+
+def _dir_has_running_exe(working_dir: str, procs: list[tuple[int, str]]) -> bool:
+    norm_dir = _norm_path(working_dir)
+    if not norm_dir:
+        return False
+    prefix = norm_dir.rstrip(os.sep) + os.sep
+    for _pid, exe_path in procs:
+        if not exe_path.startswith(prefix):
+            continue
+        if Path(exe_path).name.lower() in _IGNORED_EXTERNAL_EXES:
+            continue
+        return True
+    return False
+
+
+def is_game_process_running(
+    game: Game,
+    procs: list[tuple[int, str]],
+    cmdline_reader: Callable[[int], str] = _process_cmdline_windows,
+    steam_state_reader: Callable[[str], tuple[bool, bool]] = _steam_app_state,
+) -> bool:
+    """Confirm whether the exact executable/ROM/Steam App corresponding to `game` is running."""
+    if game.source == "steam":
+        app_id = steam_app_id(game)
+        if app_id:
+            running, _updating = steam_state_reader(app_id)
+            if running:
+                return True
+        if game.working_dir and _dir_has_running_exe(game.working_dir, procs):
+            return True
+        return False
+
+    target_exe = _norm_path(game.executable)
+    if not target_exe or Path(target_exe).name.lower() in _IGNORED_EXTERNAL_EXES:
+        return False
+
+    matching_pids = [pid for pid, exe_path in procs if exe_path == target_exe]
+    if not matching_pids:
+        return False
+
+    if game.rom_path:
+        norm_rom = _norm_path(game.rom_path)
+        rom_name = Path(game.rom_path).name.lower()
+        for pid in matching_pids:
+            cmd = (cmdline_reader(pid) or "").lower()
+            cmd_norm = cmd.replace("/", os.sep)
+            if (norm_rom and norm_rom in cmd_norm) or (rom_name and rom_name in cmd_norm):
+                return True
+        return False
+
+    return True
+
+
+class _TrackedExternal:
+    def __init__(self, started_mono: float, started_iso: str) -> None:
+        self.started_mono = started_mono
+        self.last_mono = started_mono
+        self.started_iso = started_iso
+        self.active_seconds = 0.0
+        self.flushed_seconds = 0
+        self.session_created = False
+
+
+class ExternalSessionTracker:
+    """Tracks playtime for library games even when launched outside Umbral."""
+
+    def __init__(
+        self,
+        process_lister: Callable[[], list[tuple[int, str]]] = _running_processes_windows,
+        cmdline_reader: Callable[[int], str] = _process_cmdline_windows,
+        steam_state_reader: Callable[[str], tuple[bool, bool]] = _steam_app_state,
+        idle_reader: Callable[[], float] = windows_idle_seconds,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._process_lister = process_lister
+        self._cmdline_reader = cmdline_reader
+        self._steam_state_reader = steam_state_reader
+        self._idle_reader = idle_reader
+        self._clock = clock
+        self._active: dict[str, _TrackedExternal] = {}
+
+    def poll(
+        self,
+        games: list[Game],
+        active_watcher_ids: set[str] | None = None,
+    ) -> list[tuple[Game, int, bool, str, str]]:
+        """Poll running processes and return [(game, delta_seconds, finished, started_iso, ended_iso)]."""
+        now = self._clock()
+        now_iso_str = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+        watched = active_watcher_ids or set()
+        procs = self._process_lister()
+        idle = self._idle_reader()
+        is_active = idle < 300.0
+        events: list[tuple[Game, int, bool, str, str]] = []
+        by_id = {g.id: g for g in games}
+
+        for game in games:
+            if game.id in watched:
+                self._active.pop(game.id, None)
+                continue
+            running = is_game_process_running(
+                game,
+                procs,
+                cmdline_reader=self._cmdline_reader,
+                steam_state_reader=self._steam_state_reader,
+            )
+            tracker = self._active.get(game.id)
+            if running:
+                if tracker is None:
+                    self._active[game.id] = _TrackedExternal(now, now_iso_str)
+                else:
+                    dt = max(0.0, now - tracker.last_mono)
+                    tracker.last_mono = now
+                    if is_active:
+                        tracker.active_seconds += dt
+                    total = int(round(tracker.active_seconds))
+                    delta = total - tracker.flushed_seconds
+                    if delta >= 15:
+                        tracker.flushed_seconds = total
+                        events.append((game, delta, False, tracker.started_iso, now_iso_str))
+            elif tracker is not None:
+                dt = max(0.0, now - tracker.last_mono)
+                if is_active:
+                    tracker.active_seconds += dt
+                total = int(round(tracker.active_seconds))
+                delta = total - tracker.flushed_seconds
+                self._active.pop(game.id, None)
+                if total >= 1 or delta > 0:
+                    events.append((game, max(0, delta), True, tracker.started_iso, now_iso_str))
+
+        for gid in list(self._active.keys()):
+            if gid not in by_id or gid in watched:
+                self._active.pop(gid, None)
+
+        return events

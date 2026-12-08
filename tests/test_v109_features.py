@@ -189,3 +189,70 @@ def test_mainwindow_play_launches_from_shelf_and_startup_overlay(tmp_path: Path,
     assert overlay._timer.isActive() is True
     overlay.close()
     win.close()
+
+
+def test_external_session_tracker_confirms_exact_exe_and_rom() -> None:
+    from umbral.launcher import ExternalSessionTracker, _norm_path, is_game_process_running
+
+    pc_game = Game(
+        id="hades",
+        title="Hades",
+        system="PC",
+        system_key="pc",
+        executable=r"C:\Games\Hades\Hades.exe",
+    )
+    wrong_folder_procs = [(101, _norm_path(r"D:\Other\Hades.exe"))]
+    assert is_game_process_running(pc_game, wrong_folder_procs) is False
+
+    right_procs = [(102, _norm_path(r"C:\Games\Hades\Hades.exe"))]
+    assert is_game_process_running(pc_game, right_procs) is True
+
+    emu_starfox = Game(
+        id="3ds-starfox",
+        title="Star Fox 64 3D",
+        system="3DS",
+        system_key="3ds",
+        executable=r"C:\Azahar\azahar.exe",
+        rom_path=r"C:\ROMs\3DS\StarFox64.3ds",
+    )
+    emu_mario = Game(
+        id="3ds-mario",
+        title="Super Mario 3D Land",
+        system="3DS",
+        system_key="3ds",
+        executable=r"C:\Azahar\azahar.exe",
+        rom_path=r"C:\ROMs\3DS\Mario3DLand.3ds",
+    )
+    azahar_procs = [(201, _norm_path(r"C:\Azahar\azahar.exe"))]
+    cmd_starfox = lambda pid: '"C:\\Azahar\\azahar.exe" "C:\\ROMs\\3DS\\StarFox64.3ds"'
+    assert is_game_process_running(emu_starfox, azahar_procs, cmdline_reader=cmd_starfox) is True
+    assert is_game_process_running(emu_mario, azahar_procs, cmdline_reader=cmd_starfox) is False
+
+    # ExternalSessionTracker active + AFK + finish
+    t_now = [100.0]
+    running_procs = [list(right_procs)]
+    idle_val = [0.0]
+    tracker = ExternalSessionTracker(
+        process_lister=lambda: list(running_procs[0]),
+        cmdline_reader=lambda _pid: "",
+        steam_state_reader=lambda _aid: (False, False),
+        idle_reader=lambda: idle_val[0],
+        clock=lambda: t_now[0],
+    )
+    assert tracker.poll([pc_game]) == []
+    t_now[0] = 120.0
+    ev1 = tracker.poll([pc_game])
+    assert len(ev1) == 1
+    assert ev1[0][1] == 20 and ev1[0][2] is False
+
+    # AFK >= 300s should not add playtime
+    t_now[0] = 150.0
+    idle_val[0] = 350.0
+    assert tracker.poll([pc_game]) == []
+
+    # Process closes -> emits finished=True
+    running_procs[0] = []
+    t_now[0] = 155.0
+    ev_end = tracker.poll([pc_game])
+    assert len(ev_end) == 1
+    assert ev_end[0][2] is True

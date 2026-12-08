@@ -36,7 +36,16 @@ from .. import __version__, format_version
 from ..consoles import CONSOLE_EXTENSIONS
 from ..detect import DETECTION_VERSION, working_dir_for
 from ..downloads import Download, emulator_for, mark_seen
-from ..launcher import LaunchError, ProcessWatcher, SteamWatcher, diagnostic_text, launch_game, steam_app_id, validate
+from ..launcher import (
+    ExternalSessionTracker,
+    LaunchError,
+    ProcessWatcher,
+    SteamWatcher,
+    diagnostic_text,
+    launch_game,
+    steam_app_id,
+    validate,
+)
 from ..models import Emulator, Game, now_iso, slugify
 from ..paths import assets_dir, data_dir, downloads_dir, executable_file_filter, path_key as _path_key
 from ..relink import missing_parts, relink, relocate_missing_paths
@@ -75,6 +84,11 @@ class MainWindow(QMainWindow):
         self.store = Store()
         self.emulators: list[Emulator] = []
         self.watchers: list[ProcessWatcher] = []
+        self._external_tracker = ExternalSessionTracker()
+        self._external_flushed_ids: set[str] = set()
+        self._external_timer = QTimer(self)
+        self._external_timer.setInterval(3000)
+        self._external_timer.timeout.connect(self._poll_external_sessions)
         self.scan_worker: Optional[ScanWorker] = None
         self.detect_worker: Optional[DetectWorker] = None
         self.cover_worker: Optional[CoverWorker] = None
@@ -629,6 +643,9 @@ class MainWindow(QMainWindow):
             return
         if not getattr(self, "_detect_started", False):
             self._detect_and_merge()
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+            if not self._external_timer.isActive():
+                self._external_timer.start()
         QTimer.singleShot(900, self._fetch_missing_covers)
         QTimer.singleShot(900, self._auto_check_updates)
         QTimer.singleShot(900, self._restore_known_update)
@@ -1496,6 +1513,54 @@ class MainWindow(QMainWindow):
                     dirty = True
         if dirty:
             self.store.save_library()
+
+    def _poll_external_sessions(self) -> None:
+        if self._closing or not self.store.games:
+            return
+        active_ids = {getattr(w, "game_id", "") for w in self.watchers if w.isRunning()}
+        events = self._external_tracker.poll(self.store.games, active_watcher_ids=active_ids)
+        if not events:
+            return
+        dirty = False
+        finished_games: list[tuple[Game, int]] = []
+        for game, delta, finished, started_iso, ended_iso in events:
+            if not finished:
+                if delta > 0:
+                    if game.id not in self._external_flushed_ids:
+                        game.touch_play(delta, started_at=started_iso, ended_at=ended_iso)
+                        self._external_flushed_ids.add(game.id)
+                    else:
+                        game.playtime_seconds += delta
+                        game.last_played = ended_iso
+                        if game.session_history:
+                            game.session_history[-1]["ended_at"] = ended_iso
+                            game.session_history[-1]["duration"] = int(game.session_history[-1].get("duration", 0)) + delta
+                    dirty = True
+            else:
+                already_created = game.id in self._external_flushed_ids
+                self._external_flushed_ids.discard(game.id)
+                if not already_created:
+                    if delta > 0:
+                        game.touch_play(delta, started_at=started_iso, ended_at=ended_iso)
+                        dirty = True
+                        finished_games.append((game, delta))
+                else:
+                    if delta > 0:
+                        game.playtime_seconds += delta
+                        game.last_played = ended_iso
+                        if game.session_history:
+                            game.session_history[-1]["ended_at"] = ended_iso
+                            game.session_history[-1]["duration"] = int(game.session_history[-1].get("duration", 0)) + delta
+                    dirty = True
+                    total_dur = int(game.session_history[-1].get("duration", delta)) if game.session_history else delta
+                    finished_games.append((game, total_dur))
+        if dirty:
+            self.store.save_library()
+        if finished_games:
+            self._refresh_all()
+            last_game, last_dur = finished_games[-1]
+            mins = max(1, last_dur // 60)
+            self.toast.show_message(f"Sesión externa de {last_game.title} registrada ({mins} min).")
 
     def _on_process_finished(self, game_id: str, code: int, seconds: int, log_path: Path, watcher=None) -> None:
         if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen" and self.isMinimized():
