@@ -452,6 +452,7 @@ def epic_games(roots: list[Path] | None = None) -> list[Game]:
                 emulator="Epic Games",
                 accent=EPIC_ACCENT,
                 source="epic",
+                launch_uri=f"com.epicgames.launcher://apps/{app_name}?action=launch&silent=true",
                 notes=f"AppName: {app_name}",
             )
 
@@ -777,6 +778,23 @@ def battlenet_games() -> list[Game]:
                             continue
                         gid = slugify(f"bnet-{title}")
                         if gid not in games:
+                            bnet_codes = {
+                                "overwatch": "Pro",
+                                "world of warcraft": "WoW",
+                                "diablo iv": "Fen",
+                                "diablo iii": "D3",
+                                "diablo ii": "OSI",
+                                "diablo immortal": "ANBS",
+                                "hearthstone": "WTCG",
+                                "heroes of the storm": "Hero",
+                                "starcraft ii": "S2",
+                                "starcraft": "S1",
+                                "warcraft iii": "W3",
+                                "call of duty": "VIPR",
+                                "avowed": "AVWD",
+                            }
+                            title_low = title.lower()
+                            bnet_code = next((code for key, code in bnet_codes.items() if key in title_low), "")
                             games[gid] = Game(
                                 id=gid,
                                 title=title,
@@ -785,6 +803,7 @@ def battlenet_games() -> list[Game]:
                                 executable=str(exe),
                                 working_dir=str(exe.parent),
                                 source="battlenet",
+                                launch_uri=f"battlenet://{bnet_code}" if bnet_code else "",
                                 notes="Detectado desde Battle.net.",
                             )
                 except OSError:

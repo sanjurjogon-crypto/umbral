@@ -8,6 +8,7 @@ from typing import Optional
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -17,8 +18,11 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -29,9 +33,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..covers import _request_bytes, cover_path as cover_file_path, search_cover_candidates, upscale_cover_bytes
+from ..covers import _request_bytes, cover_path as cover_file_path, fetch_cover, search_cover_candidates, upscale_cover_bytes
 from ..detect import clean_title, profile_for_rom
 from ..downloads import Download, describe as describe_download, emulator_for
+from ..hltb import fetch_hltb
 from ..models import Emulator, Game, slugify
 from ..paths import executable_file_filter
 from ..rom_rules import is_ambiguous, validate_rom
@@ -39,6 +44,7 @@ from ..consoles import CONSOLE_EXTENSIONS, CONSOLES
 from ..profiles import EmulatorProfile, all_profiles, profile_from_dict
 from ..standalone import StandaloneCandidate, open_url
 from ..store import Store
+from ..synopsis import fetch_synopsis
 from .cases import CASE_STYLE_CHOICES
 from .style import active as active_style
 from .theme import ACCENTS
@@ -132,7 +138,28 @@ class GameDetailDialog(QDialog):
         stats.addLayout(self._stat_block("Tiempo jugado", game.playtime_text))
         stats.addLayout(self._stat_block("Última sesión", game.last_played_text))
         stats.addLayout(self._stat_block("Sesiones", str(game.sessions)))
+        if getattr(game, "hltb_main_hours", 0.0) > 0:
+            hltb_str = f"{game.hltb_main_hours:g} h"
+            if getattr(game, "hltb_100_hours", 0.0) > 0:
+                hltb_str += f" · 100%: {game.hltb_100_hours:g} h"
+            stats.addLayout(self._stat_block("Duración (HLTB)", hltb_str))
         right.addLayout(stats)
+
+        ach_total = int(getattr(game, "achievements_total", 0) or 0)
+        ach_unlocked = int(getattr(game, "achievements_unlocked", 0) or 0)
+        if ach_total > 0:
+            ach_row = QHBoxLayout()
+            ach_row.setSpacing(10)
+            ach_lbl = QLabel(f"Logros: {ach_unlocked} / {ach_total}")
+            ach_lbl.setObjectName("muted")
+            ach_bar = QProgressBar()
+            ach_bar.setRange(0, ach_total)
+            ach_bar.setValue(min(ach_unlocked, ach_total))
+            ach_bar.setTextVisible(False)
+            ach_bar.setFixedHeight(6)
+            ach_row.addWidget(ach_lbl)
+            ach_row.addWidget(ach_bar, 1)
+            right.addLayout(ach_row)
 
         right.addSpacing(8)
         self.recipe_toggle = QPushButton("Ver receta de lanzamiento")
@@ -477,6 +504,10 @@ class AddGameDialog(QDialog):
         pick_cover_btn.setCursor(Qt.PointingHandCursor)
         pick_cover_btn.clicked.connect(self._open_cover_picker)
         cover_row_lay.addWidget(pick_cover_btn)
+        enrich_btn = QPushButton("Completar ficha online")
+        enrich_btn.setCursor(Qt.PointingHandCursor)
+        enrich_btn.clicked.connect(self._enrich_online)
+        cover_row_lay.addWidget(enrich_btn)
         self._row(grid, 7, "Carátula", cover_row)
         self._row(grid, 8, "Estilo de carcasa", self.case_style_combo)
         self._row(grid, 9, "Contracaratula", self._file_row(self.back_cover_edit, "image"))
@@ -938,6 +969,42 @@ class AddGameDialog(QDialog):
         dlg = CoverPickerDialog(temp_game, query_override=title, parent=self)
         if dlg.exec() == QDialog.Accepted and dlg.selected_path:
             self.cover_edit.setText(dlg.selected_path)
+
+    def _enrich_online(self) -> None:
+        title = self.title_edit.text().strip() or (self._existing.title if self._existing else "")
+        if not title:
+            QMessageBox.information(self, "Falta título", "Escribe primero el título del juego.")
+            return
+        sys_key = str(self.system_combo.currentData() or "pc")
+        temp_game = self._existing or Game(
+            id=slugify(f"{sys_key}-{title}"),
+            title=title,
+            system=self.system_combo.currentText(),
+            system_key=sys_key,
+        )
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            updated = []
+            if not self.cover_edit.text().strip():
+                cover = fetch_cover(temp_game)
+                if cover is not None:
+                    self.cover_edit.setText(str(cover))
+                    updated.append("carátula")
+            if not self.description_edit.toPlainText().strip():
+                synopsis = fetch_synopsis(temp_game)
+                if synopsis:
+                    self.description_edit.setPlainText(synopsis)
+                    updated.append("sinopsis")
+            hltb = fetch_hltb(title)
+            if hltb and self._existing is not None:
+                self._existing.hltb_main_hours, self._existing.hltb_extra_hours, self._existing.hltb_100_hours = hltb
+                updated.append(f"HLTB ({hltb[0]:g} h)")
+        finally:
+            QApplication.restoreOverrideCursor()
+        if updated:
+            QMessageBox.information(self, "Ficha completada", "Datos obtenidos: " + ", ".join(updated) + ".")
+        else:
+            QMessageBox.information(self, "Sin cambios", "No se encontraron datos nuevos para este título.")
 
 
 class CustomEmulatorDialog(QDialog):
@@ -1802,6 +1869,17 @@ class ManualBookletDialog(QDialog):
         ]
         if self.game.emulator:
             rows.append(("Emulador / Lanzador", self.game.emulator))
+        if getattr(self.game, "hltb_main_hours", 0.0) > 0:
+            hltb_parts = [f"Principal: {self.game.hltb_main_hours:g} h"]
+            if getattr(self.game, "hltb_extra_hours", 0.0) > 0:
+                hltb_parts.append(f"Extras: {self.game.hltb_extra_hours:g} h")
+            if getattr(self.game, "hltb_100_hours", 0.0) > 0:
+                hltb_parts.append(f"100%: {self.game.hltb_100_hours:g} h")
+            rows.append(("Duración (HLTB)", " · ".join(hltb_parts)))
+        ach_total = int(getattr(self.game, "achievements_total", 0) or 0)
+        ach_unlocked = int(getattr(self.game, "achievements_unlocked", 0) or 0)
+        if ach_total > 0:
+            rows.append(("Logros", f"{ach_unlocked} / {ach_total}"))
 
         for label, value in rows:
             line = QHBoxLayout()
@@ -1813,6 +1891,14 @@ class ManualBookletDialog(QDialog):
             line.addWidget(k)
             line.addWidget(v, 1)
             info.addLayout(line)
+
+        if ach_total > 0:
+            ach_bar = QProgressBar()
+            ach_bar.setRange(0, ach_total)
+            ach_bar.setValue(min(ach_unlocked, ach_total))
+            ach_bar.setTextVisible(False)
+            ach_bar.setFixedHeight(6)
+            info.addWidget(ach_bar)
 
         history = list(reversed(getattr(self.game, "session_history", []) or []))[:4]
         if history:
@@ -2044,3 +2130,78 @@ class CoverPickerDialog(QDialog):
     def closeEvent(self, event) -> None:
         self._stop_worker()
         super().closeEvent(event)
+
+
+class CommandPaletteDialog(QDialog):
+    """Global Ctrl+K command palette to jump to games or run quick actions."""
+
+    def __init__(
+        self,
+        games: list[Game],
+        actions: list[tuple[str, str]],
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self._games = games
+        self._actions = actions
+        self.selected_kind = ""
+        self.selected_id = ""
+        self.setWindowTitle("Paleta de comandos")
+        self.setModal(True)
+        self.resize(560, 420)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 16, 16, 16)
+        root.setSpacing(10)
+
+        self.query_edit = QLineEdit()
+        self.query_edit.setPlaceholderText("Buscar juego o acción (Ctrl+K)…")
+        self.query_edit.textChanged.connect(self._populate)
+        root.addWidget(self.query_edit)
+
+        self.results = QListWidget()
+        self.results.itemActivated.connect(self._accept_item)
+        root.addWidget(self.results, 1)
+
+        hint = QLabel("Enter para ejecutar · Esc para cerrar")
+        hint.setObjectName("tiny")
+        root.addWidget(hint)
+
+        self._populate("")
+        self.query_edit.setFocus()
+
+    def _populate(self, text: str) -> None:
+        query = text.strip().lower()
+        self.results.clear()
+        for action_id, label in self._actions:
+            if not query or query in label.lower():
+                item = QListWidgetItem(f"⚡  {label}")
+                item.setData(Qt.UserRole, ("action", action_id))
+                self.results.addItem(item)
+        matched_games = [
+            g for g in self._games
+            if not query or query in g.title.lower() or query in (g.system or "").lower()
+        ][:30]
+        for game in matched_games:
+            item = QListWidgetItem(f"🎮  {game.title}   ·   {game.system}")
+            item.setData(Qt.UserRole, ("game", game.id))
+            self.results.addItem(item)
+        if self.results.count() > 0:
+            self.results.setCurrentRow(0)
+
+    def _accept_item(self, item: QListWidgetItem) -> None:
+        data = item.data(Qt.UserRole)
+        if isinstance(data, tuple) and len(data) == 2:
+            self.selected_kind, self.selected_id = data
+            self.accept()
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            current = self.results.currentItem()
+            if current is not None:
+                self._accept_item(current)
+                return
+        elif event.key() == Qt.Key_Down and self.query_edit.hasFocus() and self.results.count() > 0:
+            self.results.setFocus()
+            return
+        super().keyPressEvent(event)

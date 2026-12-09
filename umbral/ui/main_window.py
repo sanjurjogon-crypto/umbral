@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..achievements import sync_achievements
 from ..cover_worker import CoverWorker
 from ..covers import clear_cover_cache, cover_needs_refresh, game_cover
 from .. import __version__, format_version
@@ -58,6 +59,7 @@ from ..profiles import EmulatorProfile, all_profiles, custom_profiles
 from ..updater import UpdateError, UpdateInfo, apply_update, backup_data, is_newer
 from .dialogs import (
     AddGameDialog,
+    CommandPaletteDialog,
     EmulatorChoiceDialog,
     EmulatorSetupDialog,
     GameDetailDialog,
@@ -399,6 +401,7 @@ class MainWindow(QMainWindow):
         self.settings_page.style_changed.connect(self._set_style)
         self.settings_page.halo_changed.connect(self._set_halo)
         self.settings_page.stage_changed.connect(self._set_stage)
+        self.settings_page.sync_achievements_requested.connect(self._sync_achievements_now)
         self.settings_page.reduce_animations_changed.connect(self._set_reduced_motion)
         self.settings_page.open_data.connect(self._open_data)
         self.settings_page.export_diagnostics.connect(self._export_diagnostics)
@@ -444,6 +447,8 @@ class MainWindow(QMainWindow):
 
         search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
         search_shortcut.activated.connect(self._focus_search)
+        palette_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
+        palette_shortcut.activated.connect(self._open_command_palette)
         rescan_shortcut = QShortcut(QKeySequence("Ctrl+R"), self)
         rescan_shortcut.activated.connect(self._rescan)
         fullscreen_shortcut = QShortcut(QKeySequence("F11"), self)
@@ -663,7 +668,11 @@ class MainWindow(QMainWindow):
         ]
         if sync_store_playtimes(self.store.games) > 0:
             self.store.save_library()
+        if sync_achievements(self.store.games) > 0:
+            self.store.save_library()
         self._refresh_all()
+        if self.store.settings.get("start_fullscreen", False) and not self._fullscreen_mode:
+            QTimer.singleShot(120, self.toggle_fullscreen_mode)
         notice = getattr(self.store, "recovery_notice", "")
         if notice:
             QTimer.singleShot(2800, lambda text=notice: self.toast.show_message(text, 7000))
@@ -1417,6 +1426,13 @@ class MainWindow(QMainWindow):
             if not app_id:
                 return
             watcher = SteamWatcher(app_id, log_path, game_id=game.id, working_dir=game.working_dir)
+        elif process is None:
+            if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+                QTimer.singleShot(
+                    5000,
+                    lambda p=None, s=game.source: self._close_after_launch(p, s, uri_launched=True),
+                )
+            return
         else:
             watcher = ProcessWatcher(process, log_path, game_id=game.id)
         watcher._flushed_seconds = 0
@@ -1435,10 +1451,10 @@ class MainWindow(QMainWindow):
                 lambda p=process, s=game.source: self._close_after_launch(p, s),
             )
 
-    def _close_after_launch(self, process, source: str) -> None:
+    def _close_after_launch(self, process, source: str, uri_launched: bool = False) -> None:
         if self._closing:
             return
-        if source == "steam" or (process is not None and process.poll() is None):
+        if source == "steam" or uri_launched or (process is not None and process.poll() is None):
             if not self.isMinimized():
                 self.showMinimized()
 
@@ -2487,6 +2503,45 @@ class MainWindow(QMainWindow):
     def _exit_fullscreen_if_active(self) -> None:
         if self._fullscreen_mode:
             self.toggle_fullscreen_mode()
+
+    def _open_command_palette(self) -> None:
+        actions = [
+            ("nav:home", "Ir a Inicio"),
+            ("nav:library", "Ir a Biblioteca 3D"),
+            ("nav:stats", "Ir a Estadísticas"),
+            ("nav:health", "Ir a Salud de biblioteca"),
+            ("nav:settings", "Ir a Ajustes"),
+            ("act:rescan", "Escanear juegos y emuladores"),
+            ("act:fullscreen", "Alternar modo Consola / TV (F11)"),
+            ("act:sync_ach", "Sincronizar logros"),
+        ]
+        dlg = CommandPaletteDialog(self.store.games, actions, parent=self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        if dlg.selected_kind == "game":
+            game = next((g for g in self.store.games if g.id == dlg.selected_id), None)
+            if game is not None:
+                self._navigate("library")
+                self.library.select_game(game.id)
+                self._play(game)
+        elif dlg.selected_kind == "action":
+            if dlg.selected_id.startswith("nav:"):
+                self._navigate(dlg.selected_id.split(":", 1)[1])
+            elif dlg.selected_id == "act:rescan":
+                self._rescan()
+            elif dlg.selected_id == "act:fullscreen":
+                self.toggle_fullscreen_mode()
+            elif dlg.selected_id == "act:sync_ach":
+                self._sync_achievements_now()
+
+    def _sync_achievements_now(self) -> None:
+        ra_user = str(self.store.settings.get("ra_user", "")).strip()
+        ra_key = str(self.store.settings.get("ra_key", "")).strip()
+        updated = sync_achievements(self.store.games, ra_user=ra_user, ra_key=ra_key)
+        if updated > 0:
+            self.store.save_library()
+            self._refresh_all()
+        self.toast.show_message(f"Logros sincronizados ({updated} juego(s) actualizado(s)).")
 
     def toggle_fullscreen_mode(self) -> None:
         if hasattr(self, "_sidebar_anim") and self._sidebar_anim.state() == QVariantAnimation.Running:

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QGridLayout,
     QLabel,
+    QLineEdit,
     QMenu,
     QPlainTextEdit,
     QProgressBar,
@@ -1638,6 +1639,7 @@ class SettingsPage(QWidget):
     halo_changed = Signal(bool)
     reduce_animations_changed = Signal(bool)
     stage_changed = Signal(str)
+    sync_achievements_requested = Signal()
     check_updates = Signal()
     install_update = Signal()
     later_update = Signal()
@@ -1866,6 +1868,31 @@ class SettingsPage(QWidget):
         scan_pc.setCursor(Qt.PointingHandCursor)
         scan_pc.clicked.connect(self.scan_pc_requested)
         layout.addWidget(scan_pc, 0, Qt.AlignLeft)
+
+        layout.addWidget(SectionHeader("Logros y RetroAchievements"))
+        ra_hint = QLabel(
+            "Opcional: introduce tu usuario y Web API Key de RetroAchievements para mostrar logros en tus ROMs. "
+            "Los logros de Steam se detectan localmente."
+        )
+        ra_hint.setObjectName("muted")
+        ra_hint.setWordWrap(True)
+        layout.addWidget(ra_hint)
+        ra_row = QHBoxLayout()
+        ra_row.setSpacing(8)
+        self.ra_user_edit = QLineEdit(str(self.store.settings.get("ra_user", "")))
+        self.ra_user_edit.setPlaceholderText("Usuario RetroAchievements")
+        self.ra_key_edit = QLineEdit(str(self.store.settings.get("ra_key", "")))
+        self.ra_key_edit.setPlaceholderText("Web API Key")
+        self.ra_key_edit.setEchoMode(QLineEdit.Password)
+        ra_btn = QPushButton("Sincronizar logros")
+        ra_btn.setObjectName("ghost")
+        ra_btn.setCursor(Qt.PointingHandCursor)
+        ra_btn.clicked.connect(self._save_ra_credentials)
+        ra_row.addWidget(self.ra_user_edit, 1)
+        ra_row.addWidget(self.ra_key_edit, 1)
+        ra_row.addWidget(ra_btn)
+        layout.addLayout(ra_row)
+
         layout.addStretch(1)
         return container
 
@@ -1946,6 +1973,12 @@ class SettingsPage(QWidget):
         launch_anim_check.toggled.connect(self._toggle_launch_animation)
         self.launch_anim_check = launch_anim_check
         layout.addWidget(launch_anim_check)
+
+        fullscreen_check = QCheckBox("Iniciar Umbral en modo Consola / TV (pantalla completa)")
+        fullscreen_check.setChecked(bool(self.store.settings.get("start_fullscreen", False)))
+        fullscreen_check.toggled.connect(self._toggle_start_fullscreen)
+        self.fullscreen_check = fullscreen_check
+        layout.addWidget(fullscreen_check)
         layout.addStretch(1)
         return container
 
@@ -2204,6 +2237,16 @@ class SettingsPage(QWidget):
     def _toggle_launch_animation(self, checked: bool) -> None:
         self.store.settings["launch_animation"] = bool(checked)
         self.store.save_settings()
+
+    def _toggle_start_fullscreen(self, checked: bool) -> None:
+        self.store.settings["start_fullscreen"] = bool(checked)
+        self.store.save_settings()
+
+    def _save_ra_credentials(self) -> None:
+        self.store.settings["ra_user"] = self.ra_user_edit.text().strip()
+        self.store.settings["ra_key"] = self.ra_key_edit.text().strip()
+        self.store.save_settings()
+        self.sync_achievements_requested.emit()
 
     def _change_stage(self) -> None:
         stage = str(self.stage_combo.currentData() or "default")

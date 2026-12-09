@@ -86,7 +86,16 @@ def _prune_logs(keep: int = MAX_LOG_FILES) -> None:
         pass
 
 
-def launch_game(game: Game) -> tuple[subprocess.Popen, Path]:
+def launch_game(game: Game) -> tuple[subprocess.Popen | None, Path]:
+    if game.launch_uri and hasattr(os, "startfile"):
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        log_path = logs_dir() / f"{stamp}_{slugify(game.title)}.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as handle:
+            handle.write(f"Launching URI: {game.launch_uri}\n")
+        os.startfile(game.launch_uri)
+        return None, log_path
+
     issues = validate(game)
     if issues:
         raise LaunchError("El juego no se puede lanzar todavía.", "\n".join(issues))

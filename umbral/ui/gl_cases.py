@@ -70,6 +70,7 @@ uniform sampler2D uTex;
 uniform float uShininess;
 uniform float uSpecStrength;
 uniform float uFresnelStrength;
+uniform float uMetallic;
 uniform float uIridescence;
 uniform vec3 uLightDir;
 uniform vec3 uRimColor;
@@ -91,6 +92,7 @@ void main() {
     float fbase = max(1.0 - max(dot(N, V), 0.0), 0.0);
     float fresnel = (fbase > 0.0 ? pow(fbase, 3.0) : 0.0) * uFresnelStrength;
     float rim = (fbase > 0.0 ? pow(fbase, 2.4) : 0.0) * (0.14 + 0.16 * max(dot(N, L), 0.0));
+    float brushed = uMetallic > 0.01 ? (0.94 + 0.06 * sin(vTex.y * 180.0)) : 1.0;
 
     vec3 irid = vec3(0.0);
     if (uIridescence > 0.01) {
@@ -101,8 +103,9 @@ void main() {
         irid = rainbow * uIridescence * (0.35 + 0.65 * abs(ndoth));
     }
 
-    vec3 color = tex.rgb * (ambient + 0.44 * diff + bounce)
-        + vec3(1.0, 0.98, 0.95) * (spec + fresnel)
+    vec3 spec_tint = mix(vec3(1.0, 0.98, 0.95), tex.rgb * 1.15 + vec3(0.18), uMetallic);
+    vec3 color = tex.rgb * (ambient + 0.44 * diff + bounce) * brushed
+        + spec_tint * (spec + fresnel)
         + uRimColor * rim
         + irid;
     gl_FragColor = vec4(clamp(color, 0.0, 1.0), tex.a);
@@ -113,12 +116,16 @@ void main() {
 def material_params(shell_kind: str) -> tuple[float, float, float]:
     """Return (shininess, spec_strength, fresnel_strength) for a case material."""
     if shell_kind == "cardboard":
-        return (16.0, 0.09, 0.05)
+        return (14.0, 0.07, 0.04)
     if shell_kind == "steelbook":
-        return (96.0, 0.58, 0.32)
+        return (110.0, 0.68, 0.36)
     if shell_kind == "jewel_clear":
-        return (84.0, 0.46, 0.26)
-    return (52.0, 0.34, 0.18)
+        return (92.0, 0.52, 0.28)
+    return (54.0, 0.34, 0.18)
+
+
+def material_metallic(shell_kind: str) -> float:
+    return 0.65 if shell_kind == "steelbook" else 0.0
 
 
 def _mat4_perspective(fov_deg: float, aspect: float, near: float, far: float) -> np.ndarray:
@@ -871,6 +878,7 @@ class Case3DRenderer:
             self._prog.setUniformValue(self._prog.uniformLocation("uShininess"), shininess)
             self._prog.setUniformValue(self._prog.uniformLocation("uSpecStrength"), spec_strength)
             self._prog.setUniformValue(self._prog.uniformLocation("uFresnelStrength"), fresnel_strength)
+            self._prog.setUniformValue(self._prog.uniformLocation("uMetallic"), material_metallic(profile.shell_kind))
             self._prog.setUniformValue(self._prog.uniformLocation("uIridescence"), 0.0)
             self._prog.setUniformValue(
                 "uLightDir", float(lx / norm_l), float(ly / norm_l), float(lz / norm_l)

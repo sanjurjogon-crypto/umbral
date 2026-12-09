@@ -53,6 +53,12 @@ class Game:
     manual_path: str = ""
     case_style: str = ""
     session_history: list[dict[str, Any]] = field(default_factory=list)
+    launch_uri: str = ""
+    hltb_main_hours: float = 0.0
+    hltb_extra_hours: float = 0.0
+    hltb_100_hours: float = 0.0
+    achievements_unlocked: int = 0
+    achievements_total: int = 0
 
     def __post_init__(self) -> None:
         if not self.added_at:
