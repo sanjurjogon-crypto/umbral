@@ -468,6 +468,27 @@ class AddGameDialog(QDialog):
         self.case_style_combo = QComboBox()
         for style_key, style_label in CASE_STYLE_CHOICES:
             self.case_style_combo.addItem(style_label, style_key)
+        self.case_color_combo = QComboBox()
+        for cname, chex in (
+            ("Automático (por consola)", ""),
+            ("Azul PS4 / Blu-ray", "#1d4ed8"),
+            ("Negro mate", "#18181b"),
+            ("Plateado Steelbook", "#64748b"),
+            ("Rojo Nintendo Switch", "#dc2626"),
+            ("Verde Xbox", "#15803d"),
+            ("Dorado Edición Coleccionista", "#d97706"),
+            ("Morado GameCube", "#6d28d9"),
+            ("Transparente Cristal", "#94a3b8"),
+        ):
+            self.case_color_combo.addItem(cname, chex)
+        self.disc_label_edit = QLineEdit()
+        self.disc_label_edit.setPlaceholderText("Opcional · imagen para la etiqueta del disco/cartucho")
+        self.stickers_edit = QLineEdit()
+        self.stickers_edit.setPlaceholderText("Separadas por comas, ej: GOTY, Favorito, Coleccionista")
+        self.ost_edit = QLineEdit()
+        self.ost_edit.setPlaceholderText("Opcional · música MP3/OGG/WAV al seleccionar el juego")
+        self.save_dir_edit = QLineEdit()
+        self.save_dir_edit.setPlaceholderText("Opcional · carpeta de partidas guardadas para backup automático")
         self.cover_edit = QLineEdit()
         self.cover_edit.setPlaceholderText("Opcional · deja vacío para buscarla automáticamente")
         self.back_cover_edit = QLineEdit()
@@ -510,13 +531,18 @@ class AddGameDialog(QDialog):
         cover_row_lay.addWidget(enrich_btn)
         self._row(grid, 7, "Carátula", cover_row)
         self._row(grid, 8, "Estilo de carcasa", self.case_style_combo)
-        self._row(grid, 9, "Contracaratula", self._file_row(self.back_cover_edit, "image"))
-        self._row(grid, 10, "Manual (PDF)", self._file_row(self.manual_edit, "pdf"))
-        self._row(grid, 11, "Colecciones", self.collections_edit)
-        self._row(grid, 12, "Etiquetas", self.tags_edit)
-        self._row(grid, 13, "Estado", self.progress_combo)
-        self._row(grid, 14, "Tiempo jugado", self.playtime_spin)
-        self._row(grid, 15, "Notas", self.notes_edit)
+        self._row(grid, 9, "Color de carcasa", self.case_color_combo)
+        self._row(grid, 10, "Etiqueta de disco", self._file_row(self.disc_label_edit, "image"))
+        self._row(grid, 11, "Pegatinas 3D", self.stickers_edit)
+        self._row(grid, 12, "Contracaratula", self._file_row(self.back_cover_edit, "image"))
+        self._row(grid, 13, "Manual (PDF)", self._file_row(self.manual_edit, "pdf"))
+        self._row(grid, 14, "Música (OST)", self._file_row(self.ost_edit, "audio"))
+        self._row(grid, 15, "Carpeta de partidas", self._file_row(self.save_dir_edit, "dir"))
+        self._row(grid, 16, "Colecciones", self.collections_edit)
+        self._row(grid, 17, "Etiquetas", self.tags_edit)
+        self._row(grid, 18, "Estado", self.progress_combo)
+        self._row(grid, 19, "Tiempo jugado", self.playtime_spin)
+        self._row(grid, 20, "Notas", self.notes_edit)
 
         self._adv_scroll = QScrollArea()
         self._adv_scroll.setWidgetResizable(True)
@@ -574,6 +600,13 @@ class AddGameDialog(QDialog):
                 lambda: self._browse_file(
                     line_edit,
                     "Documentos PDF (*.pdf);;Todos los archivos (*)",
+                )
+            )
+        elif mode == "audio":
+            browse.clicked.connect(
+                lambda: self._browse_file(
+                    line_edit,
+                    "Audio (*.mp3 *.ogg *.wav *.flac);;Todos los archivos (*)",
                 )
             )
         else:
@@ -780,6 +813,12 @@ class AddGameDialog(QDialog):
         self.accent_combo.setCurrentIndex(accent_index if accent_index >= 0 else 0)
         style_index = self.case_style_combo.findData(getattr(game, "case_style", ""))
         self.case_style_combo.setCurrentIndex(style_index if style_index >= 0 else 0)
+        cc_index = self.case_color_combo.findData(getattr(game, "case_color", ""))
+        self.case_color_combo.setCurrentIndex(cc_index if cc_index >= 0 else 0)
+        self.disc_label_edit.setText(getattr(game, "disc_label_path", ""))
+        self.stickers_edit.setText(", ".join(getattr(game, "stickers", []) or []))
+        self.ost_edit.setText(getattr(game, "ost_path", ""))
+        self.save_dir_edit.setText(getattr(game, "save_dir", ""))
         self.cover_edit.setText(game.cover)
         self.back_cover_edit.setText(game.back_cover)
         self.manual_edit.setText(game.manual_path)
@@ -915,6 +954,11 @@ class AddGameDialog(QDialog):
             game.cover = cover
             game.back_cover = back_cover
             game.case_style = str(self.case_style_combo.currentData() or "")
+            game.case_color = str(self.case_color_combo.currentData() or "")
+            game.disc_label_path = self.disc_label_edit.text().strip()
+            game.stickers = [s.strip() for s in self.stickers_edit.text().split(",") if s.strip()]
+            game.ost_path = self.ost_edit.text().strip()
+            game.save_dir = self.save_dir_edit.text().strip()
             game.manual_path = manual_path
             game.collections = list(dict.fromkeys(collections))
             game.tags = list(dict.fromkeys(tags))
@@ -940,6 +984,11 @@ class AddGameDialog(QDialog):
                 cover=cover,
                 back_cover=back_cover,
                 case_style=str(self.case_style_combo.currentData() or ""),
+                case_color=str(self.case_color_combo.currentData() or ""),
+                disc_label_path=self.disc_label_edit.text().strip(),
+                stickers=[s.strip() for s in self.stickers_edit.text().split(",") if s.strip()],
+                ost_path=self.ost_edit.text().strip(),
+                save_dir=self.save_dir_edit.text().strip(),
                 manual_path=manual_path,
                 collections=list(dict.fromkeys(collections)),
                 tags=list(dict.fromkeys(tags)),

@@ -88,6 +88,13 @@ class _XINPUT_STATE(ctypes.Structure):
     ]
 
 
+class _XINPUT_VIBRATION(ctypes.Structure):
+    _fields_ = [
+        ("wLeftMotorSpeed", ctypes.c_ushort),
+        ("wRightMotorSpeed", ctypes.c_ushort),
+    ]
+
+
 class _JOYINFOEX(ctypes.Structure):
     _fields_ = [
         ("dwSize", wintypes.DWORD),
@@ -179,6 +186,21 @@ def _load_xinput():
     return None
 
 
+def _load_xinput_set_state():
+    if os.name != "nt":
+        return None
+    for dll in ("xinput1_4.dll", "xinput9_1_0.dll", "xinput1_3.dll"):
+        try:
+            lib = ctypes.windll.LoadLibrary(dll)
+            fn = lib.XInputSetState
+            fn.argtypes = [ctypes.c_ulong, ctypes.POINTER(_XINPUT_VIBRATION)]
+            fn.restype = ctypes.c_ulong
+            return fn
+        except (OSError, AttributeError):
+            continue
+    return None
+
+
 def _load_winmm():
     if os.name != "nt":
         return None, None
@@ -247,6 +269,7 @@ class GamepadWatcher(QObject):
     prev_system = Signal()
     next_system = Signal()
     fullscreen_requested = Signal()
+    guide_menu_requested = Signal()
     right_stick_moved = Signal(float, float)
     trigger_scroll = Signal(float)
     connected_changed = Signal(bool)
@@ -430,7 +453,7 @@ class GamepadWatcher(QObject):
         if pressed & XINPUT_RIGHT_SHOULDER:
             self.next_system.emit()
         if pressed & XINPUT_START:
-            self.fullscreen_requested.emit()
+            self.guide_menu_requested.emit()
         if rx != 0.0 or ry != 0.0:
             self.right_stick_moved.emit(rx, ry)
         if trig != 0.0:
@@ -467,3 +490,37 @@ class GamepadWatcher(QObject):
             self.navigate_up.emit()
         elif direction == "down":
             self.navigate_down.emit()
+
+    def controller_style(self) -> str:
+        low = (getattr(self, "_connected_name", "") or "").lower()
+        if any(k in low for k in ("ps3", "ps4", "ps5", "dualshock", "dualsense", "playstation")):
+            return "playstation"
+        if any(k in low for k in ("switch", "joy-con", "nintendo")):
+            return "nintendo"
+        return "xbox"
+
+    def rumble(self, left: int = 10000, right: int = 14000, duration_ms: int = 70) -> None:
+        if os.name != "nt":
+            return
+        fn = getattr(self, "_xinput_set_state", None)
+        if fn is None:
+            fn = _load_xinput_set_state()
+            self._xinput_set_state = fn
+        if fn is None:
+            return
+        try:
+            vib = _XINPUT_VIBRATION(max(0, min(65535, int(left))), max(0, min(65535, int(right))))
+            fn(0, ctypes.byref(vib))
+            QTimer.singleShot(max(20, int(duration_ms)), self._stop_rumble)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _stop_rumble(self) -> None:
+        fn = getattr(self, "_xinput_set_state", None)
+        if fn is None:
+            return
+        try:
+            vib = _XINPUT_VIBRATION(0, 0)
+            fn(0, ctypes.byref(vib))
+        except Exception:  # noqa: BLE001
+            pass

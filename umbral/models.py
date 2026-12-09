@@ -59,6 +59,11 @@ class Game:
     hltb_100_hours: float = 0.0
     achievements_unlocked: int = 0
     achievements_total: int = 0
+    case_color: str = ""
+    disc_label_path: str = ""
+    stickers: list[str] = field(default_factory=list)
+    ost_path: str = ""
+    save_dir: str = ""
 
     def __post_init__(self) -> None:
         if not self.added_at:

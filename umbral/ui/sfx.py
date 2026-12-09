@@ -38,7 +38,7 @@ def _render_wav(samples: list[float], sample_rate: int = 22050) -> bytes:
     return buf.getvalue()
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=16)
 def _build_sound(kind: str) -> bytes:
     sr = 22050
     if kind == "step":
@@ -93,6 +93,33 @@ def _build_sound(kind: str) -> bytes:
             t = i / sr
             snap = math.exp(-t * 145.0) * math.sin(2.0 * math.pi * 1240.0 * t)
             samples.append(0.11 * snap)
+        return _render_wav(samples, sr)
+    if kind == "open_steelbook":
+        n = int(sr * 0.14)
+        samples = []
+        for i in range(n):
+            t = i / sr
+            ring = math.exp(-t * 28.0) * (0.6 * math.sin(2.0 * math.pi * 1680.0 * t) + 0.4 * math.sin(2.0 * math.pi * 2540.0 * t))
+            latch = math.exp(-t * 160.0) * math.sin(2.0 * math.pi * 1420.0 * t)
+            samples.append(0.09 * ring + 0.09 * latch)
+        return _render_wav(samples, sr)
+    if kind == "open_cartridge":
+        n = int(sr * 0.08)
+        samples = []
+        for i in range(n):
+            t = i / sr
+            snap = math.exp(-t * 185.0) * math.sin(2.0 * math.pi * 920.0 * t)
+            thud = math.exp(-t * 95.0) * math.sin(2.0 * math.pi * 210.0 * t)
+            samples.append(0.11 * snap + 0.07 * thud)
+        return _render_wav(samples, sr)
+    if kind == "disc_spin":
+        n = int(sr * 0.24)
+        samples = []
+        for i in range(n):
+            t = i / sr
+            env = math.sin(math.pi * (i / max(1, n))) ** 1.1
+            freq = 135.0 + 185.0 * (i / max(1, n))
+            samples.append(0.06 * env * math.sin(2.0 * math.pi * freq * t))
         return _render_wav(samples, sr)
     if kind == "launch":
         n = int(sr * 0.19)

@@ -667,6 +667,7 @@ class ShelfCanvas(QWidget):
         self._right_dragging = False
         self._suppress_context_menu = False
         self._stage_style = "default"
+        self._display_mode = "shelf"
 
         import random as _rnd
 
@@ -1054,6 +1055,17 @@ class ShelfCanvas(QWidget):
                 selected=(pos == self.index),
             )
 
+    def display_mode(self) -> str:
+        return self._display_mode
+
+    def set_display_mode(self, mode: str) -> None:
+        clean = (mode or "shelf").strip().lower()
+        if clean not in {"shelf", "showcase", "wall", "carousel"}:
+            clean = "shelf"
+        if self._display_mode != clean:
+            self._display_mode = clean
+            self.update()
+
     def set_stage_style(self, stage: str) -> None:
         clean = (stage or "default").strip().lower()
         if clean not in {"default", "wood", "dark_glass", "led_showcase", "minimal"}:
@@ -1409,6 +1421,55 @@ class ShelfCanvas(QWidget):
     def _slot_geometry(self, position: float, gap: float, cover_w: float):
         offset = position - self._float
         distance = abs(offset)
+        mode = getattr(self, "_display_mode", "shelf")
+        if mode == "wall":
+            if distance > 5.2:
+                return None
+            lateral = gap * 0.92 * offset
+            depth = 1.0 / (1.0 + distance * 0.14)
+            focus = max(0.0, 1.0 - min(1.0, distance))
+            lift = _smooth(focus) * (cover_w * 0.024) + focus * self._hover_lift * (cover_w * 0.016)
+            return {
+                "x": lateral,
+                "scale": 0.72 + 0.24 * depth,
+                "dim": min(0.45, distance * 0.12),
+                "lift": lift,
+                "focus": focus,
+                "distance": distance,
+                "turn": max(-0.35, min(0.35, offset * 0.12)),
+            }
+        if mode == "showcase":
+            if distance > 2.4:
+                return None
+            lateral = gap * 1.25 * offset
+            depth = 1.0 / (1.0 + distance * 0.78)
+            focus = max(0.0, 1.0 - min(1.0, distance))
+            lift = _smooth(focus) * (cover_w * 0.05) + focus * self._hover_lift * (cover_w * 0.02)
+            return {
+                "x": lateral,
+                "scale": (0.44 + 0.68 * depth),
+                "dim": min(0.78, distance * 0.42),
+                "lift": lift,
+                "focus": focus,
+                "distance": distance,
+                "turn": 0.0,
+            }
+        if mode == "carousel":
+            if distance > 3.6:
+                return None
+            lateral = gap * 0.76 * offset
+            depth = 1.0 / (1.0 + distance * 0.62)
+            focus = max(0.0, 1.0 - min(1.0, distance))
+            lift = _smooth(focus) * (cover_w * 0.036) + focus * self._hover_lift * (cover_w * 0.016)
+            return {
+                "x": lateral,
+                "scale": 0.48 + 0.54 * depth,
+                "dim": min(0.68, distance * 0.26),
+                "lift": lift,
+                "focus": focus,
+                "distance": distance,
+                "turn": max(-1.0, min(1.0, offset * 1.45)),
+            }
         if distance > 3.2:
             return None
         lateral = gap * offset * (1.0 + distance * 0.04) + math.copysign(1.0, offset) * distance * distance * gap * 0.06
@@ -1709,6 +1770,37 @@ class ShelfCanvas(QWidget):
             painter.setPen(QPen(QColor(dominant.red(), dominant.green(), dominant.blue(), 220), 2.0))
             painter.drawLine(QPointF(0, floor_y), QPointF(rect.width(), floor_y))
             return
+        if stage == "synthwave":
+            syn = QLinearGradient(0, floor_y, 0, rect.bottom())
+            syn.setColorAt(0.0, QColor(88, 28, 135, 165))
+            syn.setColorAt(0.35, QColor(24, 12, 48, 225))
+            syn.setColorAt(1.0, QColor(8, 4, 18, 250))
+            painter.fillRect(floor_rect, QBrush(syn))
+            painter.save()
+            painter.setPen(QPen(QColor(236, 72, 153, 68), 1.0))
+            step_y = max(8.0, floor_rect.height() / 7.0)
+            y = floor_y + 4.0
+            while y < rect.bottom():
+                painter.drawLine(QPointF(0, y), QPointF(rect.width(), y))
+                y += step_y
+            cx_grid = rect.center().x()
+            for col in range(-8, 9):
+                x_top = cx_grid + col * 65.0
+                x_bot = cx_grid + col * 190.0
+                painter.drawLine(QPointF(x_top, floor_y), QPointF(x_bot, rect.bottom()))
+            painter.restore()
+            painter.setPen(QPen(QColor(34, 211, 238, 195), 2.0))
+            painter.drawLine(QPointF(0, floor_y), QPointF(rect.width(), floor_y))
+            return
+        if stage == "studio":
+            studio = QLinearGradient(0, floor_y, 0, rect.bottom())
+            studio.setColorAt(0.0, QColor(dominant.red(), dominant.green(), dominant.blue(), 34))
+            studio.setColorAt(0.35, QColor(14, 15, 20, 235))
+            studio.setColorAt(1.0, QColor(6, 7, 10, 252))
+            painter.fillRect(floor_rect, QBrush(studio))
+            painter.setPen(QPen(QColor(dominant.red(), dominant.green(), dominant.blue(), 120), 1.4))
+            painter.drawLine(QPointF(0, floor_y), QPointF(rect.width(), floor_y))
+            return
         if stage == "minimal":
             minimal = QLinearGradient(0, floor_y, 0, rect.bottom())
             minimal.setColorAt(0.0, QColor(18, 20, 26, 175))
@@ -1932,8 +2024,17 @@ class ShelfCanvas(QWidget):
             self.set_media_pulled(False)
         if changed:
             item = self._current_item()
-            if item is not None and item.profile.shell_kind == "cardboard":
-                play_ui_sound("open_cardboard")
+            if item is not None:
+                sk = getattr(item.profile, "shell_kind", "")
+                mk = getattr(item.profile, "media_kind", "")
+                if sk == "steelbook":
+                    play_ui_sound("open_steelbook")
+                elif sk == "cardboard":
+                    play_ui_sound("open_cardboard")
+                elif mk == "cartridge":
+                    play_ui_sound("open_cartridge")
+                else:
+                    play_ui_sound("open_case")
             else:
                 play_ui_sound("open_case")
         self._case_open_anim.stop()
@@ -1975,6 +2076,10 @@ class ShelfCanvas(QWidget):
             self._inspect_pitch = 0.0
         if changed:
             play_ui_sound("eject_media" if target >= 0.5 else "insert_media")
+            if target >= 0.5:
+                item = self._current_item()
+                if item is not None and getattr(item.profile, "media_kind", "") == "disc":
+                    QTimer.singleShot(140, lambda: play_ui_sound("disc_spin"))
         self._media_pull_anim.stop()
         if is_reduced_motion():
             self._media_pull = target
@@ -2708,6 +2813,8 @@ class ShelfCanvas(QWidget):
             tuple(item.game.tags),
             tuple(item.game.collections),
             item.profile.key,
+            (getattr(item.game, "case_color", "") or "").strip(),
+            tuple(getattr(item.game, "stickers", []) or []),
             active_style().key,
             scroll_k,
         )
@@ -2723,8 +2830,16 @@ class ShelfCanvas(QWidget):
             back_pix = self._back_pixmap_for(
                 item, max(128, int(round(base_w * tex_scale))), max(128, int(round(base_h * tex_scale)))
             )
+            profile = item.profile
+            custom_color = (getattr(item.game, "case_color", "") or "").strip()
+            if custom_color:
+                from dataclasses import replace as _dc_replace
+                try:
+                    profile = _dc_replace(profile, shell_color=custom_color)
+                except Exception:
+                    pass
             gl_pix = renderer.render_case(
-                item.profile,
+                profile,
                 front_pix,
                 back_pix,
                 render_tw,
@@ -2940,6 +3055,23 @@ class ShelfCanvas(QWidget):
             if opacity < 0.999:
                 painter.setOpacity(opacity)
             painter.drawPixmap(draw_rect, gl_pix, QRectF(gl_pix.rect()))
+            stickers = list(getattr(item.game, "stickers", []) or [])
+            if stickers and selected and self._case_open < 0.15 and self._flip_angle < 0.15:
+                badge_y = target.top() + 10.0
+                for sticker in stickers[:3]:
+                    lbl_txt = str(sticker).strip().upper()
+                    if not lbl_txt:
+                        continue
+                    badge_w = max(46.0, len(lbl_txt) * 7.5 + 14.0)
+                    badge_rect = QRectF(target.right() - badge_w - 8.0, badge_y, badge_w, 20.0)
+                    painter.setBrush(QColor(245, 158, 11, 230))
+                    painter.setPen(QPen(QColor(255, 255, 255, 180), 1.0))
+                    painter.drawRoundedRect(badge_rect, 6.0, 6.0)
+                    painter.setPen(QColor(15, 18, 25))
+                    b_font = QFont("Segoe UI", 8, QFont.Bold)
+                    painter.setFont(b_font)
+                    painter.drawText(badge_rect, Qt.AlignCenter, lbl_txt)
+                    badge_y += 24.0
             painter.restore()
             return
 

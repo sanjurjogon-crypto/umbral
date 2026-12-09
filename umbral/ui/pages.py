@@ -151,6 +151,8 @@ class HomePage(QWidget):
     context_requested = Signal(object, object)
     add_requested = Signal()
     backdrop_change_requested = Signal(object)
+    ost_mute_toggled = Signal()
+    selection_changed = Signal(object)
     delete_many_requested = Signal(list)
 
     def __init__(self, store: Store, parent: Optional[QWidget] = None) -> None:
@@ -398,6 +400,8 @@ class LibraryPage(QWidget):
     context_requested = Signal(object, object)
     add_requested = Signal()
     backdrop_change_requested = Signal(object)
+    ost_mute_toggled = Signal()
+    selection_changed = Signal(object)
 
     def __init__(self, store: Store, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -468,6 +472,29 @@ class LibraryPage(QWidget):
             self._state_pill_buttons[key] = btn
         top_row.addWidget(self.state_pills_bar, 0, Qt.AlignVCenter)
 
+        self.display_mode_combo = QComboBox()
+        self.display_mode_combo.setFocusPolicy(Qt.NoFocus)
+        for dm_key, dm_label in (
+            ("shelf", "Estantería"),
+            ("showcase", "Vitrina"),
+            ("wall", "Muro 3D"),
+            ("carousel", "Carrusel"),
+        ):
+            self.display_mode_combo.addItem(dm_label, dm_key)
+        saved_dm = str(store.settings.get("display_mode", "shelf"))
+        dm_idx = self.display_mode_combo.findData(saved_dm)
+        self.display_mode_combo.setCurrentIndex(dm_idx if dm_idx >= 0 else 0)
+        self.display_mode_combo.currentIndexChanged.connect(self._on_display_mode_changed)
+        top_row.addWidget(self.display_mode_combo, 0, Qt.AlignVCenter)
+
+        self.ost_mute_btn = QPushButton("🔊 OST")
+        self.ost_mute_btn.setObjectName("ghost")
+        self.ost_mute_btn.setCursor(Qt.PointingHandCursor)
+        self.ost_mute_btn.setFocusPolicy(Qt.NoFocus)
+        self.ost_mute_btn.setToolTip("Silenciar / activar música OST")
+        self.ost_mute_btn.clicked.connect(self._toggle_ost_mute)
+        top_row.addWidget(self.ost_mute_btn, 0, Qt.AlignVCenter)
+
         self.filters_button = UmbralButton("Filtros  ▾", icon_name="filter", icon_size=14)
         self.filters_button.setObjectName("filterBtn")
         self.filters_button.setCursor(Qt.PointingHandCursor)
@@ -480,11 +507,13 @@ class LibraryPage(QWidget):
         self._sync_filters_ui()
 
         self.canvas = ShelfCanvas(self)
+        self.canvas.set_display_mode(str(store.settings.get("display_mode", "shelf")))
         self.canvas.set_halo_enabled(bool(store.settings.get("shelf_halo", True)))
         self.canvas.activated.connect(self.play_requested)
         self.canvas.details_requested.connect(self.details_requested)
         self.canvas.context_requested.connect(self.context_requested)
         self.canvas.selection_changed.connect(self._on_selection)
+        self.canvas.selection_changed.connect(self.selection_changed)
         self.canvas.flipped_changed.connect(self._on_flipped_changed)
         self.canvas.back_zoom_changed.connect(self._on_back_zoom_changed)
         self.canvas.case_open_changed.connect(self._on_case_open_changed)
@@ -661,6 +690,23 @@ class LibraryPage(QWidget):
         if layout.hasHeightForWidth():
             return layout.totalHeightForWidth(width)
         return layout.sizeHint().height()
+
+    def _on_display_mode_changed(self) -> None:
+        mode = str(self.display_mode_combo.currentData() or "shelf")
+        self.store.settings["display_mode"] = mode
+        self.store.save_settings()
+        self.canvas.set_display_mode(mode)
+
+    def cycle_display_mode(self) -> str:
+        idx = (self.display_mode_combo.currentIndex() + 1) % self.display_mode_combo.count()
+        self.display_mode_combo.setCurrentIndex(idx)
+        return str(self.display_mode_combo.currentData() or "shelf")
+
+    def _toggle_ost_mute(self) -> None:
+        self.ost_mute_toggled.emit()
+
+    def set_ost_muted(self, muted: bool) -> None:
+        self.ost_mute_btn.setText("🔇 OST" if muted else "🔊 OST")
 
     def set_chrome_insets(self, left: int, top: int) -> None:
         self._inset_left = max(0, int(left))
@@ -1431,6 +1477,34 @@ class StatsPage(QWidget):
         most_body.addWidget(self.most_played_title)
         most_body.addWidget(self.most_played_detail)
         self.body.addWidget(self.most_played_frame)
+
+        self.body.addWidget(SectionHeader("Umbral Wrapped"))
+        self.wrapped_frame = QFrame()
+        self.wrapped_frame.setObjectName("tile")
+        w_lay = QVBoxLayout(self.wrapped_frame)
+        w_lay.setContentsMargins(20, 18, 20, 18)
+        w_lay.setSpacing(12)
+        w_hdr = QHBoxLayout()
+        w_title = QLabel("Tu Resumen Anual · Umbral Wrapped")
+        w_title.setStyleSheet(f'font-family: "{heading_font}"; font-size: 16px; font-weight: 600;')
+        w_hdr.addWidget(w_title)
+        w_hdr.addStretch(1)
+        self.export_wrapped_btn = QPushButton("Exportar Wrapped (PNG)")
+        self.export_wrapped_btn.setObjectName("ghost")
+        self.export_wrapped_btn.setCursor(Qt.PointingHandCursor)
+        self.export_wrapped_btn.clicked.connect(self._export_wrapped_png)
+        w_hdr.addWidget(self.export_wrapped_btn)
+        w_lay.addLayout(w_hdr)
+        self.wrapped_grid = QHBoxLayout()
+        self.wrapped_grid.setSpacing(12)
+        self.wrapped_tiles: list[StatTile] = []
+        for _ in range(4):
+            wt = StatTile("—", "")
+            self.wrapped_tiles.append(wt)
+            self.wrapped_grid.addWidget(wt)
+        w_lay.addLayout(self.wrapped_grid)
+        self.body.addWidget(self.wrapped_frame)
+
         self.body.addStretch(1)
 
     def refresh(self) -> None:
@@ -1478,6 +1552,35 @@ class StatsPage(QWidget):
             self.most_played_detail.setText(
                 f"{most.subtitle or most.system}   ·   {most.playtime_text}   ·   {most.sessions} sesiones"
             )
+
+        games = self.store.games
+        finished_count = sum(1 for g in games if g.state == "finished")
+        completion_pct = int(round((finished_count / len(games)) * 100)) if games else 0
+        top_sys = max(systems.items(), key=lambda kv: kv[1])[0] if systems else "—"
+        unique_days = {
+            str(entry.get("ended_at", ""))[:10]
+            for g in games
+            for entry in (getattr(g, "session_history", []) or [])
+            if entry.get("ended_at")
+        }
+        self.wrapped_tiles[0].set_values(most.title[:22] if most else "—", "Juego Rey")
+        self.wrapped_tiles[1].set_values(format_seconds(total), "Horas totales")
+        self.wrapped_tiles[2].set_values(top_sys, "Sistema Rey")
+        self.wrapped_tiles[3].set_values(f"{completion_pct}% · {len(unique_days)}d", "Completados / Días")
+
+    def _export_wrapped_png(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Guardar Umbral Wrapped",
+            str(Path.home() / "Downloads" / "Umbral_Wrapped.png"),
+            "Imagen PNG (*.png)",
+        )
+        if not path:
+            return
+        self.export_wrapped_btn.setVisible(False)
+        pix = self.wrapped_frame.grab()
+        self.export_wrapped_btn.setVisible(True)
+        pix.save(path, "PNG")
 
 
 class HealthPage(QWidget):
@@ -1893,6 +1996,27 @@ class SettingsPage(QWidget):
         ra_row.addWidget(ra_btn)
         layout.addLayout(ra_row)
 
+        layout.addWidget(SectionHeader("Copias de partidas guardadas (Save Backup)"))
+        save_hint = QLabel(
+            "Umbral comprime en .zip las partidas guardadas al cerrar cada juego (conserva los últimos 5 backups) "
+            "y puede copiarlas a tu carpeta en la nube (OneDrive, Google Drive, etc.)."
+        )
+        save_hint.setObjectName("muted")
+        save_hint.setWordWrap(True)
+        layout.addWidget(save_hint)
+        cloud_row = QHBoxLayout()
+        cloud_row.setSpacing(8)
+        self.cloud_saves_edit = QLineEdit(str(self.store.settings.get("cloud_saves_dir", "")))
+        self.cloud_saves_edit.setPlaceholderText("Carpeta de sincronización en la nube (opcional)")
+        self.cloud_saves_edit.editingFinished.connect(self._save_cloud_dir)
+        cloud_btn = QPushButton("Elegir carpeta…")
+        cloud_btn.setObjectName("ghost")
+        cloud_btn.setCursor(Qt.PointingHandCursor)
+        cloud_btn.clicked.connect(self._browse_cloud_dir)
+        cloud_row.addWidget(self.cloud_saves_edit, 1)
+        cloud_row.addWidget(cloud_btn)
+        layout.addLayout(cloud_row)
+
         layout.addStretch(1)
         return container
 
@@ -1945,7 +2069,9 @@ class SettingsPage(QWidget):
         stage_combo = QComboBox()
         stage_options = [
             ("default", "Cristal esmerilado (Tema)"),
+            ("studio", "Estudio oscuro"),
             ("wood", "Madera oscura cálida"),
+            ("synthwave", "Neón Synthwave"),
             ("dark_glass", "Obsidiana / Cristal negro"),
             ("led_showcase", "Vitrina LED"),
             ("minimal", "Minimalista mate"),
@@ -2247,6 +2373,16 @@ class SettingsPage(QWidget):
         self.store.settings["ra_key"] = self.ra_key_edit.text().strip()
         self.store.save_settings()
         self.sync_achievements_requested.emit()
+
+    def _browse_cloud_dir(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Selecciona carpeta de sincronización en la nube")
+        if folder:
+            self.cloud_saves_edit.setText(folder)
+            self._save_cloud_dir()
+
+    def _save_cloud_dir(self) -> None:
+        self.store.settings["cloud_saves_dir"] = self.cloud_saves_edit.text().strip()
+        self.store.save_settings()
 
     def _change_stage(self) -> None:
         stage = str(self.stage_combo.currentData() or "default")

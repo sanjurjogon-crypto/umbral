@@ -50,6 +50,7 @@ from ..launcher import (
 from ..models import Emulator, Game, now_iso, slugify
 from ..paths import assets_dir, data_dir, downloads_dir, executable_file_filter, path_key as _path_key
 from ..relink import missing_parts, relink, relocate_missing_paths
+from ..save_backup import backup_game_saves
 from ..scan import DetectWorker, ScanWorker
 from ..standalone import StandaloneCandidate
 from ..store import Store
@@ -68,6 +69,7 @@ from .dialogs import (
 )
 from .gamepad import GamepadWatcher
 from .icons import vector_icon
+from .ost import OstPlayer
 from .pages import HealthPage, HomePage, LibraryPage, SettingsPage, StatsPage, clear_layout
 from .shelf import apply_style
 from .style import active, is_dark, is_reduced_motion, set_active, set_reduced_motion
@@ -387,6 +389,8 @@ class MainWindow(QMainWindow):
             page.context_requested.connect(self._show_game_menu)
             page.add_requested.connect(self._add_game)
         self.library.backdrop_change_requested.connect(self._pick_game_backdrop)
+        self.library.ost_mute_toggled.connect(self._toggle_ost_mute)
+        self.library.selection_changed.connect(self._on_library_selection_ost)
         self.library.canvas.manual_requested.connect(self._open_manual_booklet)
         self.home.shelf_requested.connect(self._open_in_shelf)
         self.home.delete_many_requested.connect(self._delete_games_batch)
@@ -430,6 +434,7 @@ class MainWindow(QMainWindow):
         self.topbar.raise_()
 
         self.toast = Toast(self)
+        self.ost_player = OstPlayer(self)
         self.update_banner = UpdateBanner(self)
         self.update_banner.install_clicked.connect(self._install_update)
         self.update_banner.postpone_clicked.connect(self._postpone_update)
@@ -494,6 +499,7 @@ class MainWindow(QMainWindow):
         self.gamepad.right_stick_moved.connect(self._gamepad_right_stick)
         self.gamepad.trigger_scroll.connect(self._gamepad_trigger_scroll)
         self.gamepad.fullscreen_requested.connect(self.toggle_fullscreen_mode)
+        self.gamepad.guide_menu_requested.connect(self._open_gamepad_guide_menu)
         self.gamepad.device_changed.connect(self._on_gamepad_connected)
         self._refresh_gamepad_bar()
         if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
@@ -1602,6 +1608,8 @@ class MainWindow(QMainWindow):
             if watcher is not None:
                 watcher._flushed_seconds = max(already, int(seconds))
             self.store.save_library()
+            cloud_dir = str(self.store.settings.get("cloud_saves_dir", ""))
+            backup_game_saves(game, cloud_dir=cloud_dir)
             self._refresh_all()
             if code != 0 and seconds < 30:
                 self._show_error(
@@ -2585,12 +2593,12 @@ class MainWindow(QMainWindow):
         if family == "ps":
             text = (
                 "✕ Jugar/Sacar   ·   ○ Atrás   ·   □ Abrir caja   ·   △ Girar 180°   ·   "
-                "L1/R1 ±5   ·   L2 Zoom   ·   R2 Detalles   ·   Share Sidebar   ·   Options Pantalla completa"
+                "L1/R1 ±5   ·   L2 Zoom   ·   R2 Detalles   ·   Share Sidebar   ·   Options Menú rápido"
             )
         else:
             text = (
                 "A Jugar/Sacar   ·   B Atrás   ·   X Abrir caja   ·   Y Girar 180°   ·   "
-                "LB/RB ±5   ·   LT Zoom   ·   RT Detalles   ·   Back Sidebar   ·   Start Pantalla completa"
+                "LB/RB ±5   ·   LT Zoom   ·   RT Detalles   ·   Back Sidebar   ·   Start Menú rápido"
             )
         self._gp_hint.setText(text)
         if hasattr(self, "_gp_exit_btn"):
@@ -2868,6 +2876,56 @@ class MainWindow(QMainWindow):
             return
         if self._current_page_key in ("library", "favorites") and self.library._view_mode == "shelf":
             self.library.canvas.toggle_case_open()
+            self.gamepad.rumble(9000, 14000, 75)
+
+    def _toggle_ost_mute(self) -> None:
+        muted = self.ost_player.toggle_mute()
+        self.library.set_ost_muted(muted)
+
+    def _on_library_selection_ost(self, game) -> None:
+        if game is None:
+            self.ost_player.stop()
+            return
+        ost = (getattr(game, "ost_path", "") or "").strip()
+        if ost:
+            self.ost_player.play_file(ost)
+        else:
+            self.ost_player.stop()
+
+    def _open_gamepad_guide_menu(self) -> None:
+        if QApplication.activeModalWidget() is not None:
+            return
+        actions = [
+            ("gp:play", "Lanzar juego seleccionado"),
+            ("gp:view3d", "Cambiar modo de exposición 3D"),
+            ("act:fullscreen", "Alternar modo Consola / TV (F11)"),
+            ("gp:mute", "Silenciar / Activar música OST"),
+            ("nav:home", "Ir a Inicio"),
+            ("nav:library", "Ir a Biblioteca 3D"),
+            ("nav:stats", "Ir a Estadísticas / Wrapped"),
+            ("nav:settings", "Ir a Ajustes"),
+            ("gp:quit", "Cerrar Umbral"),
+        ]
+        dlg = CommandPaletteDialog([], actions, parent=self)
+        dlg.setWindowTitle("Menú rápido de consola")
+        if dlg.exec() != QDialog.Accepted:
+            return
+        aid = dlg.selected_id
+        if aid == "gp:play":
+            cur = self.library.canvas.current_game()
+            if cur is not None:
+                self._play(cur)
+        elif aid == "gp:view3d":
+            mode = self.library.cycle_display_mode()
+            self.toast.show_message(f"Vista 3D: {mode}")
+        elif aid == "act:fullscreen":
+            self.toggle_fullscreen_mode()
+        elif aid == "gp:mute":
+            self._toggle_ost_mute()
+        elif aid.startswith("nav:"):
+            self._navigate(aid.split(":", 1)[1])
+        elif aid == "gp:quit":
+            self.close()
 
     def _gamepad_details(self) -> None:
         if QApplication.activeModalWidget() is not None:
