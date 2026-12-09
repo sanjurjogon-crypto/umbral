@@ -239,20 +239,34 @@ def detect_longshot(
         return _make_emulator(profile, forced)
 
     found = [path for path in (candidates or []) if path.name.lower() == "longshot.exe"]
+    if os.name == "nt":
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if local_app:
+            versions_dir = Path(local_app) / "Longshot" / "data" / "versions"
+            if versions_dir.is_dir():
+                for cand in versions_dir.glob("*/Longshot.exe"):
+                    if cand.is_file() and cand not in found:
+                        found.append(cand)
     if not found:
         found = _find_named(index, ["longshot.exe"], max_depth=8, limit=40)
     usable = [path for path in found if not _is_longshot_stub(path)]
 
-    def score(path: Path) -> tuple[int, int]:
+    def score(path: Path) -> tuple[int, float, int]:
         parts = [part.lower() for part in path.parts]
         value = 0
+        if "versions" in parts or (path.parent / "version.json").is_file():
+            value += 80
         if "bin" in parts:
             value += 50
         if "stable" in parts:
             value += 20
         if "games" in parts:
             value += 5
-        return (value, path.stat().st_size if path.is_file() else 0)
+        try:
+            st = path.stat()
+            return (value, float(st.st_mtime), int(st.st_size))
+        except OSError:
+            return (value, 0.0, 0)
 
     if usable:
         best = max(usable, key=score)
